@@ -80,5 +80,6 @@ pnpm build
 
 ## 注意
 
-新项目打包时需删除 node_modules/chromium/lib/chromium 中的文件，否则打包后会带有 chromium 文件导致体积非常大。
-因为此项目主要依赖电脑本地的浏览器，所以无需内置 chromium，移除即可。
+内置浏览器（Chrome for Testing 137）不随安装包分发，首次启动会从公开下载源获取并校验 SHA256。开发与打包前无需手动放置 Chromium。
+
+维护、变更清单与交接说明见 [HANDOVER.md](HANDOVER.md)。
