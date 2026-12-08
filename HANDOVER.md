@@ -338,11 +338,11 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 
 ### 7.5 发布到 GitHub
 
-1. 在 GitHub 创建空仓库，不要自动生成 README/LICENSE。
+1. 当前仓库地址：<https://github.com/Jiyun-abc/ocs-desktop-community>。
 2. 在本仓库执行：
 
 ```bash
-git remote add origin https://github.com/<账号>/<仓库名>.git
+git remote add origin https://github.com/Jiyun-abc/ocs-desktop-community.git
 git push -u origin main
 ```
 
@@ -371,6 +371,7 @@ git commit --amend --reset-author --no-edit
   - 可选 `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`
 - `.github/workflows/release.yml` 会把这些 Secrets 注入构建步骤；配置后无需改代码。
 - 仓库中不包含任何签名凭据或私钥。
+- SignPath 申请文案见 [docs/signpath-application.md](docs/signpath-application.md)。
 
 ### 7.7 自动更新
 

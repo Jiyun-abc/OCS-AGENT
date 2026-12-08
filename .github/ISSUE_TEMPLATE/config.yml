@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 📖 官方文档
-    url: https://docs.ocsjs.com/docs/quickly-start
-    about: 查看快速入门和使用文档
-  - name: 📚 脚本问题反馈
-    url: https://github.com/ocsjs/ocsjs/issues
-    about: 课程脚本相关问题请前往 ocsjs/ocsjs 仓库反馈
-  - name: 📢 官网
-    url: https://docs.ocsjs.com/
-    about: 访问官网获取最新版本和使用指南
+  - name: 使用说明
+    url: https://github.com/Jiyun-abc/ocs-desktop-community/blob/main/README.md
+    about: 查看安装、连接智能体和隐私说明
+  - name: 问题反馈
+    url: https://github.com/Jiyun-abc/ocs-desktop-community/issues
+    about: 提交 Bug、使用问题或功能建议
+  - name: 发布说明
+    url: https://github.com/Jiyun-abc/ocs-desktop-community/releases
+    about: 下载最新安装包和查看更新说明
