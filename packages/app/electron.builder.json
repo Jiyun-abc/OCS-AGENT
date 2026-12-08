@@ -1,0 +1,101 @@
+{
+	"$schema": "https://json.schemastore.org/electron-builder.json",
+	"appId": "org.ocsdesktop.community",
+	"extraMetadata": {
+		"name": "ocs-desktop-community",
+		"description": "OCS Desktop 社区版，支持使用自己的智能体。"
+	},
+	"productName": "OCS Desktop Community",
+	"directories": {
+		"output": "../../releases"
+	},
+	"compression": "maximum",
+	"copyright": "Copyright © 2021 ${author}",
+	"files": [
+		"out/**/*",
+		"public/favicon.png",
+		"public/favicon.icns",
+		"public/favicon.ico",
+		"public/icons/**/*",
+		"resources/extensions/*.zip",
+		"resources/extensions/*.manifest.json",
+		"LICENSES/**/*",
+		"package.json",
+		"node_modules/**/*",
+		"!**/*.map",
+		"!node_modules/xlsx/dist/{shim.min,xlsx.core.min,xlsx.extendscript,xlsx.full.min,xlsx,xlsx.min,xlsx.mini.min}.js"
+	],
+	"asarUnpack": [
+		"out/main/script.js"
+	],
+	"beforePack": "./scripts/before-pack.js",
+	"electronFuses": {
+		"enableEmbeddedAsarIntegrityValidation": true,
+		"onlyLoadAppFromAsar": true,
+		"enableNodeOptionsEnvironmentVariable": false,
+		"enableNodeCliInspectArguments": false,
+		"resetAdHocDarwinSignature": true
+	},
+	"nsis": {
+		"oneClick": true
+	},
+	"electronLanguages": ["en-US", "en-GB", "zh-CN"],
+	"publish": null,
+	"win": {
+		"icon": "public/favicon.png",
+		"signtoolOptions": {
+			"sign": "./scripts/win-sign.js",
+			"signingHashAlgorithms": ["sha256"]
+		},
+		"artifactName": "ocs-desktop-community-${version}-${os}-${arch}.${ext}",
+		"target": [
+			{
+				"target": "nsis"
+			},
+			{
+				"target": "zip"
+			}
+		]
+	},
+	"mac": {
+		"icon": "public/favicon.icns",
+		"artifactName": "ocs-desktop-community-${version}-${os}-${arch}.${ext}",
+		"target": [
+			{
+				"target": "dmg"
+			}
+		]
+	},
+	"linux": {
+		"icon": "public/icons/512.png",
+		"executableName": "ocs-desktop-community",
+		"syncDesktopName": true,
+		"artifactName": "ocs-desktop-community-${version}-${os}-${arch}.${ext}",
+		"target": [
+			{
+				"target": "AppImage"
+			},
+			{
+				"target": "deb"
+			}
+		]
+	},
+	"deb": {
+		"depends": [
+			"libgtk-3-0 | libgtk-3-0t64",
+			"libnotify4",
+			"libnss3",
+			"libxss1",
+			"libxtst6",
+			"xdg-utils",
+			"libatspi2.0-0 | libatspi2.0-0t64",
+			"libuuid1",
+			"libsecret-1-0",
+			"libgbm1",
+			"libxkbcommon0",
+			"libasound2 | libasound2t64",
+			"gnome-keyring"
+		],
+		"recommends": ["kwallet6"]
+	}
+}

@@ -1,0 +1,36 @@
+{
+	"compilerOptions": {
+		"target": "esnext",
+		"useDefineForClassFields": true,
+		"module": "esnext",
+		"moduleResolution": "node",
+		"strict": true,
+		"jsx": "preserve",
+		"sourceMap": true,
+		"resolveJsonModule": true,
+		"esModuleInterop": true,
+		"lib": [
+			"esnext",
+			"dom"
+		],
+		"skipLibCheck": true,
+		"outDir": "./lib",
+		"baseUrl": ".",
+		"paths": {
+			// 与 electron-vite alias / app tsconfig 同策略：common 解析到源码，
+			// 使 common 源码内的包名自引用（生成产物中的 '@ocs-desktop/common'）可解析
+			"@ocs-desktop/common": ["../common/index.ts"],
+			"@ocs-desktop/common/web": ["../common/web.ts"],
+			"@ocs-desktop/common/node": ["../common/node.ts"]
+		}
+	},
+	"exclude": [
+		"app/**/*"
+	],
+	"include": [
+		"src/**/*.ts",
+		"src/**/*.d.ts",
+		"src/**/*.tsx",
+		"src/**/*.vue"
+	]
+}

@@ -1,0 +1,202 @@
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import { afterEach, expect, it, vi } from 'vitest';
+import { workBuddyModelLabel } from '@ocs-desktop/common';
+import type { QuestionSnapshot } from '@ocs-desktop/common';
+import { listWorkBuddyModels, WorkBuddyProvider } from '../src/answering/workbuddy';
+
+const spawn = vi.hoisted(() => vi.fn());
+vi.mock('child_process', () => ({ spawn }));
+
+function spawnAnswerProcess(events: object[] = []) {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		stdout: new PassThrough(),
+		stderr: new PassThrough()
+	});
+	const readInput = vi.fn();
+	child.stdin.on('data', (value: Buffer) => readInput(JSON.parse(value.toString())));
+	const finish = (result: object) => {
+		child.stdout.end(
+			[...events, { type: 'result', ...result }].map((event) => JSON.stringify(event)).join('\n') + '\n'
+		);
+		child.emit('close', 0, null);
+	};
+	spawn.mockReturnValueOnce(child);
+	return { child, readInput, finish };
+}
+
+function runWithResult(result: object, events: object[] = []) {
+	const session = spawnAnswerProcess(events);
+	session.child.stdin.on('end', () => session.finish(result));
+	return session.readInput;
+}
+
+function runWithCatalog(loginRequired = false) {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		stdout: new PassThrough(),
+		stderr: new PassThrough(),
+		kill() {
+			child.stdout.end();
+			queueMicrotask(() => child.emit('close', null, 'SIGTERM'));
+		}
+	});
+	child.stdin.on('data', (value: Buffer) => {
+		const { id, method } = JSON.parse(value.toString());
+		const result =
+			method === 'initialize'
+				? { protocolVersion: 1 }
+				: {
+						models: {
+							availableModels: [
+								{
+									modelId: 'deepseek-v4.1-flash',
+									name: 'DeepSeek-V4.1-Flash',
+									_meta: {
+										effortOptions: [{ value: 'low' }, { value: 'high' }, { value: 'max' }, { value: 'enabled' }]
+									}
+								},
+								{
+									modelId: 'hy4flash-free',
+									name: 'Hy4 flash',
+									_meta: { credits: 'x0.00 credits' }
+								},
+								{
+									modelId: 'hy4flash',
+									name: 'Hy4 flash',
+									description: 'x0.03 credits'
+								}
+							]
+						}
+				  };
+		const response =
+			loginRequired && method === 'session/new'
+				? { id, error: { code: -32000, message: 'Authentication required' } }
+				: { id, result };
+		queueMicrotask(() => child.stdout.write(JSON.stringify(response) + '\n'));
+	});
+	spawn.mockReturnValueOnce(child);
+}
+
+afterEach(() => vi.unstubAllEnvs());
+
+it('同名 HY4 Flash 保留各自的模型 ID、积分倍率和下拉框标签', async () => {
+	runWithCatalog();
+	const models = await listWorkBuddyModels({ executable: 'codebuddy', args: [] });
+	const flash = models.filter(({ name }) => name === 'Hy4 flash');
+	expect(flash.map(({ id }) => id)).toEqual(['hy4flash-free', 'hy4flash']);
+	expect(flash.map(({ id, name, creditMultiplier }) => workBuddyModelLabel(id, name, creditMultiplier))).toEqual([
+		'HY4 Flash · 免积分版 · 0.00× · hy4flash-free',
+		'HY4 Flash · 消耗积分版 · 0.03× · hy4flash'
+	]);
+	expect(workBuddyModelLabel('hy4flash-free', 'hy4flash-free')).toBe('HY4 Flash · 免积分版 · hy4flash-free');
+	expect(workBuddyModelLabel('hy4flash', 'hy4flash')).toBe('HY4 Flash · 消耗积分版 · hy4flash');
+});
+
+it('首次调用在读取模型目录时遇到登录要求也会返回登录错误', async () => {
+	runWithCatalog(true);
+	await expect(listWorkBuddyModels({ executable: 'codebuddy', args: [] })).rejects.toMatchObject({
+		code: 'WORKBUDDY_LOGIN_REQUIRED'
+	});
+});
+
+it('WorkBuddy 只读取一次终态积分，并保留校验失败请求的已报告用量', async () => {
+	const question: QuestionSnapshot = {
+		questionId: 'usage-test',
+		kind: 'judgement',
+		stem: '1+1=2',
+		options: [true, false].map((truth) => ({ id: String(truth), text: String(truth), truth, attachmentIds: [] })),
+		blanks: 0,
+		attachments: [],
+		fingerprint: 'usage-test',
+		existingAnswer: false
+	};
+	const snapshot = {
+		version: 1,
+		scope: 'turn',
+		kind: 'snapshot',
+		total: { credits: 0.5, creditStatus: 'known', usage: { input_tokens: 12, output_tokens: 7 } }
+	};
+	const meta = { 'codebuddy.ai/turnUsage': snapshot };
+	const event = { type: 'system', subtype: 'usage_update', _meta: meta };
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	runWithResult({ subtype: 'success', result: '{}', _meta: meta }, [event, event]);
+	await expect(provider.answer('hy3', question, [], new AbortController().signal)).rejects.toMatchObject({
+		code: 'PROVIDER_BAD_OUTPUT',
+		usage: { credits: 0.5, tokens: 19 }
+	});
+	runWithResult({ subtype: 'error_during_execution', is_error: true }, [event]);
+	await expect(provider.answer('hy3', question, [], new AbortController().signal)).rejects.toMatchObject({
+		code: 'WORKBUDDY_UNAVAILABLE',
+		usage: { credits: 0.5, tokens: 19 }
+	});
+	const unknown = { ...snapshot, total: { ...snapshot.total, creditStatus: 'unknown', credits: 0 } };
+	runWithResult({ subtype: 'error_during_execution', is_error: true, _meta: { 'codebuddy.ai/turnUsage': unknown } }, [
+		event
+	]);
+	await expect(provider.answer('hy3', question, [], new AbortController().signal)).rejects.toMatchObject({
+		code: 'WORKBUDDY_UNAVAILABLE',
+		usage: { credits: undefined, tokens: 19 }
+	});
+});
+
+it('将所选模型和测试内容交给本地 CLI，不继承 API Key 或自定义端点', async () => {
+	vi.stubEnv('CODEBUDDY_API_KEY', 'unused-api-key');
+	vi.stubEnv('CODEBUDDY_BASE_URL', 'https://example.test');
+	const input = runWithResult({ subtype: 'success', result: '{"ok":true}' });
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	await expect(provider.check('hy3')).resolves.toBe(true);
+	const [, args, options] = spawn.mock.lastCall!;
+	expect(args).toEqual(expect.arrayContaining(['--model', 'hy3', '--tools=', '--strict-mcp-config']));
+	expect(args).not.toContain('--effort');
+	expect(options.env).not.toHaveProperty('CODEBUDDY_API_KEY');
+	expect(options.env).not.toHaveProperty('CODEBUDDY_BASE_URL');
+	expect(input).toHaveBeenCalledWith({
+		type: 'user',
+		message: { role: 'user', content: [{ type: 'text', text: '返回连接测试结果。' }] }
+	});
+});
+
+it('CLI 退出码为零但要求登录时，返回可识别的登录错误', async () => {
+	runWithResult({ subtype: 'error_during_execution', is_error: true, errors: ['Authentication required'] });
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	await expect(provider.check('hy3')).rejects.toMatchObject({ code: 'WORKBUDDY_LOGIN_REQUIRED' });
+});
+
+it('同一个 WorkBuddy 供应商并发运行两个独立 CLI 会话，各自读取结果', async () => {
+	const first = spawnAnswerProcess();
+	const second = spawnAnswerProcess();
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	const began = spawn.mock.calls.length;
+	const responses = Promise.allSettled([provider.check('hy3'), provider.check('deepseek-v4.1-flash')]);
+	await vi.waitFor(() => {
+		expect(first.readInput).toHaveBeenCalledTimes(1);
+		expect(second.readInput).toHaveBeenCalledTimes(1);
+	});
+	const sessions = spawn.mock.calls.slice(began);
+	expect(sessions).toHaveLength(2);
+	expect(sessions[0][2].cwd).not.toBe(sessions[1][2].cwd);
+	expect(sessions.every(([, args]) => args.includes('--no-session-persistence'))).toBe(true);
+	const [fast, slow] = sessions[0][1].includes('deepseek-v4.1-flash') ? [first, second] : [second, first];
+	fast.finish({ subtype: 'success', result: '{"ok":true}' });
+	slow.finish({ subtype: 'error_during_execution', is_error: true });
+	expect(await responses).toMatchObject([
+		{ status: 'rejected', reason: { code: 'WORKBUDDY_UNAVAILABLE' } },
+		{ status: 'fulfilled', value: true }
+	]);
+});
+
+it('只向本地 CLI 传入模型公布的强度，遇到不支持的档位不发送测试请求', async () => {
+	runWithCatalog();
+	runWithResult({ subtype: 'success', result: '{"ok":true}' });
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	await expect(provider.check('deepseek-v4.1-flash', 'max')).resolves.toBe(true);
+	const [, args] = spawn.mock.lastCall!;
+	expect(args.slice(args.indexOf('--effort'), args.indexOf('--effort') + 2)).toEqual(['--effort', 'max']);
+	const count = spawn.mock.calls.length;
+	await expect(provider.check('deepseek-v4.1-flash', 'medium')).rejects.toMatchObject({
+		code: 'WORKBUDDY_EFFORT_UNAVAILABLE'
+	});
+	expect(spawn).toHaveBeenCalledTimes(count);
+});
