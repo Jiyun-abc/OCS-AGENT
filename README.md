@@ -82,4 +82,4 @@ pnpm build
 
 内置浏览器（Chrome for Testing 137）不随安装包分发，首次启动会从公开下载源获取并校验 SHA256。开发与打包前无需手动放置 Chromium。
 
-维护、变更清单与交接说明见 [HANDOVER.md](HANDOVER.md)。
+维护、变更清单与交接说明见 [HANDOVER.md](HANDOVER.md)。版本功能与使用方法见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
