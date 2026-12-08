@@ -36,6 +36,14 @@
 - 清理本机数据：退出软件后删除应用数据目录即可。Windows 下如想保留内置浏览器，可只保留 `%APPDATA%\OCS Desktop Community\bin\chrome`。
 - 如与他人共用同一个 Windows 账户，还应退出 Codex 登录，并清除 `~/.ocs-workbuddy-code`、`~/.ocs-trae-code`，避免下一位使用者沿用原账号。
 
+完整说明见 [隐私政策](docs/privacy.md)。
+
+## 下载与代码签名
+
+最新安装包见 [GitHub Releases](https://github.com/Jiyun-abc/ocs-desktop-community/releases)。
+
+本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Windows 安装包会附带 Authenticode 签名；审核通过前的构建为未签名版本，并在 Release 说明中标注。
+
 ## 初始化项目依赖
 
 ### 方式一：一键环境初始化（推荐）
