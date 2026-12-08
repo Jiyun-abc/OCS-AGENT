@@ -27,7 +27,9 @@
 
 转写在本机运行，发送给现有答题供应商的是转写文本和题面。审核面板展示听力转写和候选答案。听力题需要确认后才回填，包含听力题的章节测验由用户提交。
 
-在新的 Windows 环境可为应用准备本机转写环境。以下命令使用已安装的 Python 3.12 和 uv。模型独立于分发包，首次配置需要下载。
+Windows x64 发布包自带 Python、faster-whisper、PyAV 和 `small.en` 模型，模型直接从应用安装目录读取，转写无需再次下载。exe 安装程序会检查所需的 Visual C++ 运行库，必要时联网安装 Microsoft 官方版本。
+
+以下命令供 Windows 源码开发环境使用，需要 uv。其他平台可在对应的 userData 目录配置 `answering/listening/.venv` 和 `answering/listening/model`。
 
 ```powershell
 $listen = Join-Path $env:APPDATA 'OCS Desktop Community/answering/listening'

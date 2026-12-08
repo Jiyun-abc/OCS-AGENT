@@ -42,8 +42,12 @@ except Exception:
 
 export async function transcribeListeningAudio({ data, expectedDuration }: ListeningAudio, signal: AbortSignal) {
 	const runtime = path.join(app.getPath('userData'), 'answering', 'listening');
-	const python = path.join(runtime, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
-	const model = path.join(runtime, 'model');
+	const bundled = app.isPackaged && process.platform === 'win32' && process.arch === 'x64';
+	const resources = bundled ? path.join(process.resourcesPath, 'listening') : runtime;
+	const python = bundled
+		? path.join(resources, 'python', 'python.exe')
+		: path.join(runtime, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python');
+	const model = path.join(resources, 'model');
 	try {
 		await Promise.all([fs.access(python), fs.access(path.join(model, 'model.bin'))]);
 	} catch {
@@ -53,7 +57,7 @@ export async function transcribeListeningAudio({ data, expectedDuration }: Liste
 	return new Promise<string>((resolve, reject) => {
 		const child = execFile(
 			python,
-			['-I', '-c', transcribe, model, String(expectedDuration ?? 0)],
+			['-I', '-B', '-c', transcribe, model, String(expectedDuration ?? 0)],
 			{ signal, timeout: 180000, windowsHide: true, maxBuffer: 128 * 1024 },
 			(error, stdout) => {
 				if (error) {

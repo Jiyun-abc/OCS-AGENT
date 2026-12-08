@@ -16,6 +16,20 @@
 
 请在课程允许使用 AI 的练习中使用，并自行核对答案、提交结果和账号用量。因使用本软件产生的课程成绩、账号状态或费用风险，由使用者自行承担。
 
+## 安装包内容
+
+Windows x64 发布包已内置运行所需组件，普通用户无需安装开发环境：
+
+- Electron 运行时
+- ScriptCat 扩展
+- Python 3.12
+- faster-whisper、PyAV 与 `small.en` 模型
+- 应用本体与听力转写脚本
+
+因此，用户不需要安装 Node.js、pnpm、Python 或 uv。
+
+首次启动仍需联网，应用会自动下载并校验约 **163 MiB** 的 Chrome for Testing。使用 Agent 答题时，用户仍需要自己的服务账号或 API Key；Codex、WorkBuddy、TRAE 还需要各自官方的 CLI。
+
 ## 本次新增功能
 
 ### 1. Agent 答题面板
@@ -81,7 +95,7 @@ Windows 上，CLI 类智能体未登录时，点击 **一键连接** 会自动�
 
 ### 快速上手
 
-1. 下载并安装 `ocs-desktop-community-3.11.1-community.5-win-x64.exe`，或解压免安装 zip。
+1. 下载并安装 `ocs-desktop-community-3.11.1-community.5-win-x64.exe`，或解压免安装 zip。安装包已内置 Electron、ScriptCat、Python、faster-whisper 和 `small.en` 模型，无需安装 Node.js、pnpm、Python 或 uv。
 2. 打开软件，新建或打开一个浏览器分身。
 3. 在分身右侧面板点击 **Agent 答题**。
 4. 点击 **打开专用浏览器**，在新窗口登录超星并打开章节练习。
@@ -95,19 +109,9 @@ Windows 上，CLI 类智能体未登录时，点击 **一键连接** 会自动�
 10. 默认是 **人工提交**：回填后到专用浏览器核对、补答并提交，再回面板点击 **查询提交回执**。
 11. 如需自动提交，将提交方式改为 **自动提交**。自动提交只在识别到回执、确认题面和答案未变化时执行；遇到跨域弹窗或多份测验会转人工。
 
-### 听力题可选配置
+### 听力题
 
-听力题需要本机 Python 3.12、uv 和 faster-whisper，模型不随安装包分发。首次使用前执行：
-
-```powershell
-$listen = Join-Path $env:APPDATA 'OCS Desktop Community/answering/listening'
-uv venv --python 3.12 (Join-Path $listen '.venv')
-$python = Join-Path $listen '.venv/Scripts/python.exe'
-uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
-& $python -c "from faster_whisper.utils import download_model; import sys; download_model('small.en', output_dir=sys.argv[1])" (Join-Path $listen 'model')
-```
-
-未配置时只会阻塞需要听力的题组，不会影响其他题目。
+Windows x64 发布包已内置 Python 3.12、faster-whisper、PyAV 和 `small.en` 模型，可在本机直接转写。用户无需安装 Python 或 uv，也无需单独下载模型。exe 安装程序会检测并按需获取 Microsoft Visual C++ 运行库。源码开发环境的配置见 [听力章节测验](docs/answering-v2.1.md#听力章节测验)。
 
 ## 其他改动
 
@@ -138,7 +142,8 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 ### 构建与发布
 
 - 社区版默认关闭自动更新（`publish: null`，无 `app-update.yml` 时跳过检查），新版通过本仓库 Releases 手动下载。
-- 安装包不再内置 Chrome，首次启动按需下载。
+- Windows x64 安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型；用户无需安装 Node.js、pnpm、Python 或 uv。Tampermonkey 由用户选择后从扩展商店下载。
+- 首次启动仍需联网，自动下载并校验约 163 MiB 的 Chrome for Testing。
 - Windows 安装包默认未签名（未配置 SignPath/证书时自动跳过），SmartScreen 可能提示。
 - 保留 CI、依赖安全审计和 OCR 模块构建工作流；移除上游 Release Please / COS 发布流程。
 
@@ -146,19 +151,17 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 
 - `pnpm typecheck`：通过
 - `pnpm lint`：通过
-- `pnpm test`：Common 15 项通过；App 137 项通过 / 68 项按环境跳过
-- 完整环境（含本机 Chromium 与扩展 zip）：App 142 项通过 / 63 项跳过
-- Edge 平台样本：79/79 通过（最终隐私修复前执行）
+- `pnpm test`（本机 Edge 和 ScriptCat 测试数据）：Common 15 项通过，App 202 项通过、3 项跳过
 - `electron-vite build` 与 Windows `electron-builder` 打包：通过
 - 安装包 `app.asar`、exe、zip 隐私扫描：未发现用户名、本机路径或 Key
 
-跳过的测试主要是需要本机 Chromium 的平台样本，以及需要先下载内置扩展 zip 的校验用例，不是失败。
+此次完整测试中，3 项跳过用例属于解压或导出兼容性测试。已从 NSIS 安装包提取听力组件，并用合成英文音频验证本机转写。
 
 ## 已知限制
 
 1. 当前答题适配仅覆盖超星及其套壳域名，其他平台会提示不支持。
 2. Codex / WorkBuddy / TRAE 需要用户自行安装官方 CLI 并登录；TRAE 需要企业旗舰版账号。
-3. 听力题需要手动配置本机 Python 环境。
+3. Windows x64 发布包预置了听力环境。其他平台和源码开发环境按开发文档配置。
 4. 多选题只要已有勾选，就保守视为可能未填完，开启“保留已有答案”时会要求人工补齐。
 5. 自动提交依赖页面回执与确认弹窗；不满足条件时会转人工提交。
 6. 平台样本测试需要本机 Chromium，CI 默认跳过。
@@ -170,7 +173,10 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 - 安装包：`ocs-desktop-community-3.11.1-community.5-win-x64.exe`
 - 免安装包：`ocs-desktop-community-3.11.1-community.5-win-x64.zip`
 - 系统：Windows 10/11 x64
-- 首次启动需要联网下载内置 Chrome（约 150MB）
+- 安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型
+- 用户无需安装 Node.js、pnpm、Python 或 uv
+- 首次启动需要联网下载并校验 Chrome for Testing（约 163 MiB）
+- 使用 Agent 答题需要自己的服务账号或 API Key；Codex、WorkBuddy、TRAE 还需要各自官方 CLI
 - 请勿把 `%APPDATA%\OCS Desktop Community` 或任何浏览器 profile 复制给他人
 
 ## 致谢

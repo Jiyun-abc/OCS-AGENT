@@ -4,8 +4,8 @@
 >
 > - 上游基线：`ocsjs/ocs-desktop` 3.11.1，提交 `a112afc7a0a0f8a9a5040e38366e1b548f5392e9`
 > - 社区版版本：`3.11.1-community.5`
-> - 差异规模：76 个文件，约 +13,469 / -825 行（相对上游工作区）
-> - 当前仓库：干净源码仓库，仅包含源码、文档、测试和许可文件；不包含原 Git 历史、构建产物或任何使用者数据。
+> - 原交接快照（`6747553`）相对上游：77 个文件（40 新增 / 31 修改 / 6 删除），+13,970 / -827 行。统计包含本交接文档，忽略行尾格式差异。
+> - 社区版使用独立的 Git 历史。安装包、构建缓存和用户运行数据存放在 Git 跟踪范围之外。
 
 ---
 
@@ -140,7 +140,7 @@
 - 修复：确认弹窗与答题表单位于不同来源时保留 `SUBMIT_CROSS_ORIGIN`，不自动隐藏弹窗、不转成 `SUBMIT_NOT_READY`；面板提示用户在专用浏览器核对并手动提交，再查询回执。
 - 测试：提交/导航相关控制器与平台用例。
 
-### 4.4 提交弹窗超时导致 pending 永久锁
+### 4.4 提交弹窗超时后的状态保留
 
 - 文件：`packages/app/src/worker/answering/submission-history.ts`、`packages/app/src/answering/controller.ts`
 - 修复：提交状态使用独占目录表示 `pending`，确认后写入 `confirmed`；只有“尚未点击”的取消才释放 pending，点击后状态未知则保留，防止重复提交；面板超时不再永久占用 busy。
@@ -224,7 +224,7 @@
 - 源码、文档、教程截图、构建脚本、Git 历史中未发现作者的个人账号、API Key、Cookie、密码、私钥或本机绝对路径。
 - 5 张教程截图仅包含软件界面，不含头像、姓名、学校、课程、账号；PNG 无作者元数据。
 - 安装包 `app.asar`、exe、zip 扫描未发现用户名、本机路径或 Key。
-- 唯一残留是软件运行后产生的本机数据，位于应用数据目录和用户主目录的 CLI 配置中，不在仓库或安装包内。
+- 软件运行数据位于使用者的应用数据目录和 CLI 配置目录。构建机生成的 `builder-debug.yml` 含构建路径，位于 Git 忽略的发布输出目录。
 
 ### 5.2 数据隔离
 
@@ -262,7 +262,11 @@ macOS/Linux：删除 Electron 对应的 `OCS Desktop Community` userData 目录�
 
 ## 6. 验证记录
 
-### 6.1 已执行
+在 `6747553` 上重新验证，类型检查、lint 和 IPC 生成契约检查通过。配置本机 Edge 和锁定的扩展包后，Common 15 项通过，App 202 项通过、3 项跳过。下面保留原交接验证记录供比对。
+
+更新打包后，在 Windows 11 x64 的临时目录执行 NSIS 安装，并从独立数据目录启动。Chrome 137.0.7151.55 下载并初始化成功，应用首页正常显示。使用安装目录中的听力运行时和模型转写合成英文音频，得到预期文本。最终 ZIP 和应用归档通过内容检查，包含 ScriptCat 和 Tampermonkey 的下载校验清单，Tampermonkey 扩展文件由用户按需下载。
+
+### 6.1 原交接记录
 
 | 项目 | 结果 |
 | --- | --- |
@@ -300,8 +304,7 @@ pnpm --filter @ocs-desktop/app test
 
 ### 7.1 环境要求
 
-- Node.js >= 22
-- pnpm 10.21（`corepack enable` 或使用项目声明的 packageManager）
+- 构建机需要 Node.js >= 22 和 pnpm 10.21.0。Windows x64 构建另需 uv 和 `curl.exe`。
 - Windows 上的一键登录窗口依赖 PowerShell；macOS/Linux 可复制终端登录命令
 - 网络可访问内置 Chrome 下载源、所选 Agent 服务和 npm 镜像
 
@@ -319,11 +322,11 @@ pnpm dev
 pnpm build
 ```
 
-产物在 `releases/`。首次启动会从国内镜像、Google 官方、OCS CDN 三级源下载 Chrome for Testing 137.0.7151.55，并做 SHA256 校验。
+产物在 `releases/`。Windows x64 exe 为单击 NSIS 安装包，并包含听力转写运行时及模型。便携 zip 需完整解压，依赖操作系统具有对应的 Visual C++ 运行库。exe 会尝试按需安装此运行库。首次启动会从国内镜像、Google 官方、OCS CDN 三级源下载 Chrome for Testing 137.0.7151.55，并做 SHA256 校验。
 
 ### 7.4 听力题本机环境
 
-听力题需要本机 Python 3.12 + uv + faster-whisper，模型不随安装包分发。命令见 `docs/answering-v2.1.md` 的“听力章节测验”：
+Windows x64 发布包含 Python 3.12、faster-whisper、PyAV 和 `small.en` 模型。下面的命令只用于手动配置源码开发环境，详见 `docs/answering-v2.1.md` 的“听力章节测验”：
 
 ```powershell
 $listen = Join-Path $env:APPDATA 'OCS Desktop Community/answering/listening'
@@ -351,7 +354,8 @@ git config user.email "<GitHub noreply 邮箱>"
 git commit --amend --reset-author --no-edit
 ```
 
-4. 在 Releases 上传安装包 exe 和 zip；不要上传 `builder-debug.yml` 或整个 `releases/` 目录。
+4. 仓库包含 `.github/workflows/release.yml`：推送 `v*` tag 或手动触发时，在 `windows-latest` 上安装 Node.js、pnpm、uv，执行 `pnpm build`，由 `win-sign.js` 根据 Secrets 决定是否签名，然后把 exe/zip 上传到 GitHub Release。
+5. 不要上传 `builder-debug.yml` 或整个 `releases/` 目录；工作流只上传 `releases/*.exe` 和 `releases/*.zip`。
 
 ### 7.6 代码签名
 
@@ -359,7 +363,14 @@ git commit --amend --reset-author --no-edit
 
 - 未配置 `SIGNPATH_API_TOKEN` 等环境变量时自动跳过签名，不阻塞构建。
 - 因此 GitHub 构建/本地构建默认是未签名安装包，Windows SmartScreen 可能提示。
-- 如需签名，需自行配置 SignPath 或替换为自己的签名证书；仓库中不包含任何签名凭据。
+- 使用 SignPath 时，在 GitHub 仓库 Secrets 中配置：
+  - `SIGNPATH_API_TOKEN`
+  - `SIGNPATH_ORGANIZATION_ID`
+  - `SIGNPATH_PROJECT_SLUG`
+  - `SIGNPATH_POLICY_SLUG`
+  - 可选 `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`
+- `.github/workflows/release.yml` 会把这些 Secrets 注入构建步骤；配置后无需改代码。
+- 仓库中不包含任何签名凭据或私钥。
 
 ### 7.7 自动更新
 
@@ -374,13 +385,13 @@ git commit --amend --reset-author --no-edit
 ## 8. 已知限制与后续建议
 
 1. **多选题部分勾选的保守处理**：已有勾选一律视为可能不完整，开启“保留已有答案”时标记 `PARTIAL` 并要求人工补齐。若希望“已有勾选按已保留处理，仅自动提交模式转人工核对”，需要调整 `chaoxing.ts` 的 `existingAnswerComplete` 判定与控制器策略，并补充回归用例。
-2. **听力环境**：首次使用需手动安装 Python 依赖和模型；模型下载失败时只阻塞听力题。
+2. **听力环境**：Windows x64 发布包内置 Python 依赖和模型。源码开发环境和其他系统需单独配置。
 3. **Agent CLI 依赖**：Codex/WorkBuddy/TRAE 需要用户自行安装官方 CLI 并登录；OpenAI API 只需要 Key。
 4. **TRAE 账号限制**：TRAE 中国版 CLI 2.0 需要企业旗舰版账号。
 5. **平台范围**：当前答题适配仅覆盖超星及其套壳域名；其他平台会提示不支持。
 6. **提交策略**：默认人工提交；自动提交需要识别到回执并满足跨域/多测验检查条件，否则转人工。
 7. **平台样本测试**：需要本机 Chromium；CI 默认跳过，不会在无浏览器环境执行。
-8. **扩展包**：打包前 `beforePack` 会下载内置拓展 zip；离线构建需提前准备 `resources/extensions/*.zip` 和 manifest。
+8. **扩展包**：构建时下载并校验 ScriptCat，随应用提供。Tampermonkey 5.5.1 为专有扩展，包内只有校验清单，用户选择时从 Edge 扩展商店下载。离线构建需预先缓存 ScriptCat 与 Windows 听力组件。
 9. **上游更新**：社区版不自动更新，避免被上游 OCS 包覆盖而丢失 Agent 答题功能。
 10. **同一 Windows 账户共用**：CLI 登录态在用户主目录，交接前需按 5.3 清理。
 
@@ -388,7 +399,9 @@ git commit --amend --reset-author --no-edit
 
 ## 9. 附录：完整变更文件清单
 
-### 9.1 新增文件（39）
+以下清单对应原交接时的功能改动，另有本交接文档一份。
+
+### 9.1 新增功能及文档文件（39）
 
 | 文件 | 说明 |
 | --- | --- |
@@ -481,6 +494,27 @@ git commit --amend --reset-author --no-edit
 
 > 保留的 `.github/workflows/ci.yml`、`security.yml`、`build-ocr.yml` 继续用于 lint/typecheck/test、依赖审计和 OCR 模块构建。
 
+### 9.4 发布包运行时与发布流水线增量
+
+以下文件在原交接快照之后加入，用于把 Python、faster-whisper、PyAV 和 `small.en` 模型内置进 Windows x64 安装包，并支持 GitHub Release / SignPath：
+
+| 文件 | 说明 |
+| --- | --- |
+| `packages/app/scripts/prepare-listening.js` | 下载并 SHA256 校验 Python 3.12.10 嵌入式包与 `small.en` 模型；用 uv 安装锁定 wheels；打包前试加载模型。 |
+| `packages/app/scripts/listening-requirements.txt` | 锁定听力运行时 Python 依赖版本。 |
+| `packages/app/build/installer.nsh` | NSIS `customInstall`：调用 VC++ 运行库检查脚本。 |
+| `packages/app/build/install-listening-prerequisite.ps1` | 检查 `av`、`ctranslate2`、`onnxruntime` 是否可导入；缺失时按需安装 Microsoft VC++ x64 运行库。 |
+| `packages/app/resources/extensions/tampermonkey.manifest.json` | 应用中心使用的 Tampermonkey 下载校验清单；不包含扩展 zip。 |
+| `.github/workflows/release.yml` | Windows x64 发布流水线：安装 Node/pnpm/uv，执行 `pnpm build`，按 Secrets 决定是否 SignPath 签名，上传 exe/zip 到 Release。 |
+
+同时修改了 `before-pack.js`、`fetch-extensions.js`、`electron.builder.json`、`src/answering/listening.ts`、`AnsweringPanel.vue`、`app-identity.ts`、`.gitignore` 和相关文档。
+
+注意：
+
+- `packages/app/resources/.listening-build/` 是构建期生成目录（Python、模型、下载缓存），已被 `.gitignore` 忽略，不应提交。
+- Windows x64 构建机需要 Node.js 22+、pnpm 10.21、uv、`curl.exe` 和可访问 Python.org / ModelScope / HuggingFace / PyPI 的网络。
+- 当前完整验证：Common 15 项通过；App 202 项通过、3 项跳过（使用本机 Edge 与锁定的扩展包）。
+
 ---
 
 ## 10. 快速交接清单
@@ -492,7 +526,9 @@ git commit --amend --reset-author --no-edit
 - [ ] 运行 `pnpm dev`，打开一个浏览器分身，确认“Agent 答题”入口。
 - [ ] 用使用者自己的 Provider 账号完成“一键连接”，确认测试题通过。
 - [ ] 在专用浏览器登录超星，打开练习页，执行“仅识别”和“识别并答题”。
-- [ ] 首次使用听力题前配置 faster-whisper 环境。
-- [ ] 发布前确认 `releases/`、`node_modules`、运行数据目录未被提交。
-- [ ] GitHub Releases 只上传 exe/zip，不上传 `builder-debug.yml`。
-- [ ] 如需签名，配置自己的 SignPath/证书环境变量。
+- [ ] 用 Windows x64 发布包验证本机听力转写。在源码开发环境按说明配置 faster-whisper。
+- [ ] 发布前确认 `releases/`、`node_modules`、`resources/.listening-build/`、运行数据目录未被提交。
+- [ ] 提交全部新增构建文件：`packages/app/build/`、`prepare-listening.js`、`listening-requirements.txt`、`tampermonkey.manifest.json`。
+- [ ] 创建公开 GitHub 仓库并推送 `main`。
+- [ ] 如需签名，在 GitHub Secrets 配置 `SIGNPATH_*`，推送 `v*` tag 触发 `.github/workflows/release.yml`。
+- [ ] GitHub Releases 只上传 exe/zip，不上传 `builder-debug.yml` 或整个 `releases/`。

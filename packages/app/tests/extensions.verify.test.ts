@@ -13,7 +13,7 @@ import { quickVerifyExtension, fullVerifyExtension } from '../src/extensions/ver
 const EXT_DIR = path.join(__dirname, '..', 'resources', 'extensions');
 const hasFixtures = fs
 	.readdirSync(EXT_DIR, { withFileTypes: true })
-	.some((f) => f.isFile() && f.name.endsWith('.manifest.json'));
+	.some((f) => f.isFile() && f.name === 'scriptcat.zip');
 
 let workDir: string;
 beforeEach(() => {
@@ -50,14 +50,14 @@ function extractFixture(id: string) {
 	});
 
 	it('植入多余文件：快检即拒绝', () => {
-		const { manifest, dir } = extractFixture('tampermonkey');
+		const { manifest, dir } = extractFixture('scriptcat');
 		fs.writeFileSync(path.join(dir, 'evil.js'), 'malicious');
 		expect(quickVerifyExtension(dir, manifest)).toBe(false);
 		expect(fullVerifyExtension(dir, manifest)).toBe(false);
 	});
 
 	it('同尺寸替换内容（绕过 size 快检）：全量哈希兜底拒绝', () => {
-		const { manifest, dir } = extractFixture('tampermonkey');
+		const { manifest, dir } = extractFixture('scriptcat');
 		const target = path.join(dir, 'manifest.json');
 		const content = fs.readFileSync(target, 'utf-8');
 		// 替换为等长字符串（数字 5 → 6），size 不变但哈希变化

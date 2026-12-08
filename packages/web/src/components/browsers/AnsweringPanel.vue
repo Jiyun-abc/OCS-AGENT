@@ -876,7 +876,7 @@ function codeMessage(code: string) {
 		QUESTION_CONTROLS_UNSUPPORTED: '无法识别可回填的答题控件。',
 		QUESTION_PARTIAL_ANSWER: '部分题目已有未填完的答案。已保留原内容，请在浏览器补齐后重新识别。',
 		QUESTION_AUDIO_UNAVAILABLE: '无法取得当前听力题组的完整音频，请在专用浏览器中人工处理。',
-		LISTENING_SETUP_REQUIRED: '本机听力转写组件或模型不可用，请先配置 faster-whisper。',
+		LISTENING_SETUP_REQUIRED: '听力转写环境不可用。Windows 安装版可重新运行安装程序，开发版请按说明配置。',
 		LISTENING_TRANSCRIPTION_FAILED: '音频未能完整转写或没有可用语音，请人工核对。',
 		QUESTION_IMAGE_UNAVAILABLE: '无法获取题图或特殊字体的渲染图像。',
 		PAGE_NOT_READY: '页面尚未就绪。请等题目或任务内容加载完成，再重新探测。',

@@ -9,7 +9,7 @@
 	"directories": {
 		"output": "../../releases"
 	},
-	"compression": "maximum",
+	"compression": "normal",
 	"copyright": "Copyright © 2021 ${author}",
 	"files": [
 		"out/**/*",
@@ -17,9 +17,11 @@
 		"public/favicon.icns",
 		"public/favicon.ico",
 		"public/icons/**/*",
-		"resources/extensions/*.zip",
-		"resources/extensions/*.manifest.json",
+		"resources/extensions/scriptcat.zip",
+		"resources/extensions/scriptcat.manifest.json",
+		"resources/extensions/tampermonkey.manifest.json",
 		"LICENSES/**/*",
+		"!LICENSES/extensions/tampermonkey-LICENSE.txt",
 		"package.json",
 		"node_modules/**/*",
 		"!**/*.map",
@@ -37,12 +39,25 @@
 		"resetAdHocDarwinSignature": true
 	},
 	"nsis": {
-		"oneClick": true
+		"oneClick": true,
+		"include": "build/installer.nsh"
 	},
 	"electronLanguages": ["en-US", "en-GB", "zh-CN"],
 	"publish": null,
 	"win": {
 		"icon": "public/favicon.png",
+		"extraResources": [
+			{
+				"from": "resources/.listening-build/python",
+				"to": "listening/python",
+				"filter": ["**/*", "!**/__pycache__/**", "!**/*.pyc", "!site-packages/Scripts/**", "!site-packages/bin/**"]
+			},
+			{
+				"from": "resources/.listening-build/model",
+				"to": "listening/model",
+				"filter": ["config.json", "model.bin", "tokenizer.json", "vocabulary.txt", "README.md", "LICENSE"]
+			}
+		],
 		"signtoolOptions": {
 			"sign": "./scripts/win-sign.js",
 			"signingHashAlgorithms": ["sha256"]
@@ -50,10 +65,12 @@
 		"artifactName": "ocs-desktop-community-${version}-${os}-${arch}.${ext}",
 		"target": [
 			{
-				"target": "nsis"
+				"target": "nsis",
+				"arch": ["x64"]
 			},
 			{
-				"target": "zip"
+				"target": "zip",
+				"arch": ["x64"]
 			}
 		]
 	},

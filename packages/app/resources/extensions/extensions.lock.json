@@ -44,7 +44,7 @@
 				"https://edge.microsoft.com/extensionwebstorebase/v1/crx?response=redirect&prod=edgecrx&acceptformat=crx3&x=id%3Diikmkjmpaadaobahmlepeloendndfphd%26installsource%3Dondemand%26uc"
 			],
 			"sha256": "20eaf044d4d096e8c292f9a5d3d0755037be7cf609c5a02e1075b074d32b157a",
-			"license": "GPL-3.0",
+			"license": "Proprietary",
 			"sourceUrl": "https://www.tampermonkey.net",
 			"homepage": "https://www.tampermonkey.net",
 			"description": "使用用户脚本自由地改变网络",

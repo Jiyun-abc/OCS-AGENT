@@ -9,3 +9,4 @@ stats.html
 tests/*
 .md
 .chrome-temp/*
+packages/app/resources/.listening-build/

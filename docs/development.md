@@ -193,7 +193,7 @@ packages/common/src/
 
 ## 5. 内置扩展系统
 
-- 内置两个脚本管理器：**ScriptCat 1.5.1**、**Tampermonkey 5.5.1**，锁版本 + 钉哈希 + 权限白名单审计（`resources/extensions/extensions.lock.json`，入库；zip/manifest 产物不入库）。
+- **ScriptCat 1.5.1** 随安装包提供。**Tampermonkey 5.5.1** 采用专有许可证，在用户选择后按需下载。两者依照 `resources/extensions/extensions.lock.json` 锁定版本、哈希和权限。Tampermonkey 的下载校验清单随源码维护，可用 `fetch:extensions` 更新。
 - **构建期** `fetch-extensions.js`：缓存命中跳过 → 下载（crx 剥头）→ SHA256 校验 → 权限审计（新增权限构建失败）→ 生成逐文件哈希清单。`beforePack` 自动调用；`OCS_SKIP_EXTENSIONS=1` 跳过。
 - **运行时** `extensions/bundled.ts`：`extractBundledExtension`（asar 流式读 + 哈希校验 + zip-slip 防护 + 原子换入）、`installBundledExtension`（asar 失败自动远程兜底下载，同一校验管线）、`ensureExtensionsIntegrity`（启动时自检，篡改自动重释放）。
 - worker 是纯 Node 无 asar 补丁，**全部 asar 操作必须留在主进程**。

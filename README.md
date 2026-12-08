@@ -4,6 +4,14 @@
 
 本项目为社区维护的非官方分支，与 OpenAI、腾讯、TRAE、超星无隶属关系。
 
+## 安装 Windows 版
+
+1. 在 GitHub Releases 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
+2. 安装包自带 Electron、ScriptCat 扩展、听力转写用的 Python 及 `small.en` 模型。安装程序会检查原生运行库，必要时从 Microsoft 获取 Visual C++ 运行库，Windows 可能要求确认安装。用户无需另装 Node.js、pnpm、Python 或 uv。
+3. 在专用浏览器登录自己的超星账号。如果需要 Agent 答题，按下文连接自己的智能体。选择 OpenAI API 时只需自己的 API Key。其余三种连接由各服务商的官方 CLI 登录。
+
+`-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。当前安装程序未签名，Windows 可能显示 SmartScreen 提示。
+
 ## 连接智能体
 
 在浏览器分身中打开 **Agent 答题 → 答题智能体和复核设置**，选择智能体，并点击 **一键连接**。
@@ -74,12 +82,13 @@ pnpm dev
 
 ## 打包
 
+Windows x64 发布构建在 Windows 上执行。构建机需要 Node.js 22 或以上、pnpm 10.21.0、uv 和 Windows 自带的 `curl.exe`。构建钩子会校验并准备内置扩展、嵌入式 Python 和听力模型，在打包前试加载模型。
+
 ```bash
+pnpm install --frozen-lockfile
 pnpm build
 ```
 
-## 注意
+发布文件位于 `releases/`。可上传 exe 和 zip，构建调试文件与拆包目录保留在本地。
 
-内置浏览器（Chrome for Testing 137）不随安装包分发，首次启动会从公开下载源获取并校验 SHA256。开发与打包前无需手动放置 Chromium。
-
-维护、变更清单与交接说明见 [HANDOVER.md](HANDOVER.md)。版本功能与使用方法见 [RELEASE_NOTES.md](RELEASE_NOTES.md)。
+版本功能见 [发布说明](RELEASE_NOTES.md)。详细操作见 [Agent 答题文档](docs/answering-v2.1.md)，维护记录见 [HANDOVER.md](HANDOVER.md)。

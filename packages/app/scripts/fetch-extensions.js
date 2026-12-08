@@ -137,7 +137,8 @@ async function fetchOne(ext) {
 		const cached = fs.readFileSync(zipPath);
 		if (sha256(cached) === ext.sha256) {
 			// 旧版清单无 sources/format（远程下载兜底所需），缺失时重建
-			const needRebuild = !fs.existsSync(manifestPath) || !JSON.parse(fs.readFileSync(manifestPath, 'utf-8')).sources;
+			const manifest = fs.existsSync(manifestPath) ? JSON.parse(fs.readFileSync(manifestPath, 'utf-8')) : undefined;
+			const needRebuild = !manifest?.sources || manifest.sha256 !== ext.sha256 || manifest.license !== ext.license;
 			if (needRebuild) {
 				fs.writeFileSync(manifestPath, JSON.stringify(buildManifest(ext, cached), null, 2));
 				console.log(`${TAG} ${ext.id}: 缓存命中，已重建逐文件清单`);
@@ -187,6 +188,7 @@ async function fetchOne(ext) {
 }
 
 function copyLicense(ext) {
+	if (ext.license === 'Proprietary') return;
 	const template = path.join(LICENSE_TEMPLATE_DIR, ext.license + '.txt');
 	if (!fs.existsSync(template)) {
 		throw new Error(`缺少许可证模板 scripts/licenses/${ext.license}.txt`);
@@ -195,16 +197,27 @@ function copyLicense(ext) {
 	fs.copyFileSync(template, path.join(LICENSE_OUT_DIR, `${ext.id}-LICENSE.txt`));
 }
 
-async function main() {
+async function main({ packaging = false } = {}) {
 	if (process.env.OCS_SKIP_EXTENSIONS === '1') {
 		console.warn(`${TAG} OCS_SKIP_EXTENSIONS=1，跳过拓展获取（仅限本地验证，release 禁用）`);
 		return;
 	}
 	const lock = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf-8'));
 	for (const ext of lock.extensions) {
+		if (packaging && ext.license === 'Proprietary') {
+			const descriptor = JSON.parse(fs.readFileSync(path.join(EXT_DIR, ext.id + '.manifest.json'), 'utf-8'));
+			if (
+				descriptor.sha256 !== ext.sha256 ||
+				descriptor.version !== ext.version ||
+				descriptor.license !== ext.license
+			) {
+				throw new Error(`请先运行 fetch:extensions 更新 ${ext.id} 的下载校验清单`);
+			}
+			continue;
+		}
 		await fetchOne(ext);
 	}
-	console.log(`${TAG} 全部内置拓展就绪（${lock.extensions.map((e) => `${e.id}@${e.version}`).join(', ')}）`);
+	console.log(`${TAG} 拓展资源就绪`);
 }
 
 if (require.main === module) {
