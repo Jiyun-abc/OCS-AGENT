@@ -144,7 +144,7 @@ Windows x64 发布包已内置 Python 3.12、faster-whisper、PyAV 和 `small.en
 - 社区版默认关闭自动更新（`publish: null`，无 `app-update.yml` 时跳过检查），新版通过本仓库 Releases 手动下载。
 - Windows x64 安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型；用户无需安装 Node.js、pnpm、Python 或 uv。Tampermonkey 由用户选择后从扩展商店下载。
 - 首次启动仍需联网，自动下载并校验约 163 MiB 的 Chrome for Testing。
-- 本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Release 会附带 Authenticode 签名；审核通过前的构建为未签名版本，Windows SmartScreen 可能提示。
+- 本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Release 会附带 Authenticode 签名；审核通过前的构建为未签名版本，Windows SmartScreen 可能提示。签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
 - 保留 CI、依赖安全审计和 OCR 模块构建工作流；移除上游 Release Please / COS 发布流程。
 
 ## 验证情况

@@ -42,7 +42,7 @@
 
 最新安装包见 [GitHub Releases](https://github.com/Jiyun-abc/ocs-desktop-community/releases)。
 
-本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Windows 安装包会附带 Authenticode 签名；审核通过前的构建为未签名版本，并在 Release 说明中标注。
+本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Windows 安装包会附带 Authenticode 签名；审核通过前的构建为未签名版本，并在 Release 说明中标注。完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
 
 ## 初始化项目依赖
 

@@ -372,6 +372,7 @@ git commit --amend --reset-author --no-edit
 - `.github/workflows/release.yml` 会把这些 Secrets 注入构建步骤；配置后无需改代码。
 - 仓库中不包含任何签名凭据或私钥。
 - SignPath 申请文案见 [docs/signpath-application.md](docs/signpath-application.md)。
+- 代码签名策略见 [docs/code-signing-policy.md](docs/code-signing-policy.md)。
 
 ### 7.7 自动更新
 
