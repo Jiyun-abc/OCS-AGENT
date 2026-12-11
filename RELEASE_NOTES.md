@@ -28,7 +28,7 @@ DeepSeek API 接入与 WorkBuddy 连接体验更新。完整功能见 [README](R
 
 - 安装包：`ocs-desktop-community-3.11.1-community.6-win-x64.exe`
 - 便携版：`ocs-desktop-community-3.11.1-community.6-win-x64.zip`
-- 校验：`SHA256SUMS.txt`；本版本未签名，Windows SmartScreen 可能提示
+- 校验：`SHA256SUMS.txt`；本版本未签名，Windows SmartScreen 可能提示，处理步骤见 [未签名版本安装指南](docs/unsigned-install.md)
 
 ## 安装
 

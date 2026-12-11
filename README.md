@@ -20,13 +20,41 @@ OCS AGENT 是基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tr
 - 专用浏览器与超星登录态隔离；听力题本机转写
 - 用量统计与脱敏诊断导出
 
+## 功能演示
+
+<p align="center">
+  <img src="docs/demo/agent-answering-demo.gif" width="820" alt="OCS AGENT Agent 答题流程演示">
+</p>
+
+演示为实际界面录屏：从首页欢迎弹窗打开「Agent 答题教程」，依次浏览 5 个步骤。完整操作见 [Agent 答题文档](docs/answering-v2.1.md)。
+
+| 1. 打开 Agent 答题面板 | 2. 在专用浏览器打开练习 |
+| --- | --- |
+| <a href="docs/demo/agent-guide-open-agent.png"><img src="docs/demo/agent-guide-open-agent.png" width="420" alt="打开 Agent 答题面板"></a> | <a href="docs/demo/agent-guide-open-exercise.png"><img src="docs/demo/agent-guide-open-exercise.png" width="420" alt="在专用浏览器打开练习"></a> |
+| **3. 连接答题智能体** | **4. 识别题目并开始答题** |
+| <a href="docs/demo/agent-guide-connect-agent.png"><img src="docs/demo/agent-guide-connect-agent.png" width="420" alt="连接答题智能体"></a> | <a href="docs/demo/agent-guide-start-answering.png"><img src="docs/demo/agent-guide-start-answering.png" width="420" alt="识别题目并开始答题"></a> |
+| **5. 核对答案并提交** | **完成** |
+| <a href="docs/demo/agent-guide-review-and-submit.png"><img src="docs/demo/agent-guide-review-and-submit.png" width="420" alt="核对答案并提交"></a> | 看到「等待手动提交」后，在专用浏览器核对、补答并提交，再回到 OCS 查询提交回执。 |
+
+> 截图为软件内教程示意，实际界面以当前版本为准。
+
 ## 安装 Windows 版
 
 1. 在 GitHub Releases 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS AGENT 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
 2. 安装包自带 Electron、ScriptCat 扩展、听力转写用的 Python 及 `small.en` 模型。安装程序会检查原生运行库，必要时从 Microsoft 获取 Visual C++ 运行库，Windows 可能要求确认安装。用户无需另装 Node.js、pnpm、Python 或 uv。
 3. 在专用浏览器登录自己的超星账号。如果需要 Agent 答题，按下文连接自己的智能体。OpenAI 和 DeepSeek 使用各自的 API Key，Codex、WorkBuddy 和 TRAE 使用各服务商的官方 CLI 登录。
 
-`-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。当前安装程序未签名，Windows 可能显示 SmartScreen 提示。
+`-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。
+
+### 未签名版本与 SmartScreen
+
+当前安装包没有代码签名，Windows 可能提示「未知发布者」或「Windows 已保护你的电脑」。这是未签名软件的预期提示，不代表检测到病毒；只从官方 Release 页面下载即可。
+
+- **Windows 已保护你的电脑**：点 **更多信息** → **仍要运行**。
+- **无法验证发布者**：点 **运行**，随后在 UAC 窗口点 **是**。
+- **窗口里没有「仍要运行」**：通常是 Windows 11 的智能应用控制或组织策略拦截，按指南临时关闭后重试。
+
+浏览器提示「此文件不常下载」时选择 **保留**；便携版需先「属性 → 解除锁定」再解压。完整说明见 [未签名版本安装指南](docs/unsigned-install.md)。
 
 ## 连接智能体
 
