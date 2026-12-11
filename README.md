@@ -16,7 +16,8 @@ OCS AGENT 是基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tr
 
 - Agent 答题：Codex、WorkBuddy、TRAE、OpenAI API、DeepSeek API
 - 题型：单选、多选、判断、填空、主观、连线、阅读理解、听力
-- 流程：识别、作答、复核、逐题审核、回填、自动/人工提交、下一任务点导航
+- 流程：识别、作答、复核、逐题审核、回填
+- 提交与翻页：支持手动提交；也可自动识别、自动提交，并翻页到下一任务点
 - 专用浏览器与超星登录态隔离；听力题本机转写
 - 用量统计与脱敏诊断导出
 

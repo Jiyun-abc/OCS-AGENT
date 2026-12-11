@@ -33,3 +33,5 @@ DeepSeek API 接入与 WorkBuddy 连接体验更新。完整功能见 [README](R
 ## 安装
 
 Windows 10/11 x64。安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型；无需安装 Node.js、pnpm、Python 或 uv。首次启动需联网下载 Chrome for Testing。Agent 答题使用自己的超星账号和智能体账号/API Key。
+
+本版本未签名，安装时可能遇到 SmartScreen 拦截或其他安装问题，请查看 [未签名版本安装指南](https://github.com/Jiyun-abc/OCS-AGENT/blob/main/docs/unsigned-install.md)。
