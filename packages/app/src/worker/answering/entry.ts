@@ -41,6 +41,8 @@ export function startAnsweringWorker() {
 		const browser = await chromium.launchPersistentContext(profile, {
 			executablePath: executable,
 			headless: false,
+			// 真实窗口的视口随窗口尺寸和系统 DPI 变化。
+			viewport: null,
 			timeout: 25000,
 			args: ['--disable-extensions']
 		});

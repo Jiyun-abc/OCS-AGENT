@@ -1,6 +1,6 @@
 # 听力转写运行时第三方组件声明
 
-OCS Desktop Community 的 Windows x64 发布包内置以下组件，用于本机听力题转写。各组件的完整许可证文本随安装包附带：
+OCS AGENT 的 Windows x64 发布包内置以下组件，用于本机听力题转写。各组件的完整许可证文本随安装包附带：
 
 - Python 运行时：`resources/listening/python/LICENSE.txt`
 - 语音模型：`resources/listening/model/LICENSE`
@@ -26,4 +26,4 @@ OCS Desktop Community 的 Windows x64 发布包内置以下组件，用于本机
 
 其余传递依赖（anyio、click、colorama、filelock、fsspec、h11、hf-xet、httpcore2、httpx2、idna、packaging、truststore、typing-extensions 等）的许可证文本同样位于对应 `*.dist-info` 目录。若某个组件未附带独立许可证文件，以该组件在上游发布页面的声明为准。
 
-以上组件由其各自作者/团队开发并保留所有权利，与 OCS Desktop Community 无隶属或背书关系。
+以上组件由其各自作者/团队开发并保留所有权利，与 OCS AGENT 无隶属或背书关系。

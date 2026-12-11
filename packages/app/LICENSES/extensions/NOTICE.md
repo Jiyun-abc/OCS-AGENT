@@ -1,6 +1,6 @@
 # 内置浏览器拓展声明（NOTICE）
 
-OCS Desktop Community 按 GPL-3.0 原样分发 ScriptCat 脚本猫。完整许可证随安装包附带，同版本源码见下表。
+OCS AGENT 按 GPL-3.0 原样分发 ScriptCat 脚本猫。完整许可证随安装包附带，同版本源码见下表。
 
 | 拓展 | 版本 | 来源 | 许可证 |
 |---|---|---|---|

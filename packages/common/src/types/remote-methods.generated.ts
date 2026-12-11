@@ -18,13 +18,18 @@ export declare const methods: {
     answeringGetSettings: () => Promise<{
         config: RunConfig;
         hasKey: boolean;
+        hasDeepSeekKey: boolean;
         lastConnection: Omit<import("@ocs-desktop/common").AnswerConnection, "codex"> | undefined;
     }>;
     answeringSetConfig: (config: RunConfig) => RunConfig;
     answeringHasOpenAIKey: () => Promise<boolean>;
     answeringTraeLoginCommand: () => Promise<string>;
+    answeringOfferWorkBuddyCliInstall: () => Promise<"cancelled" | "installed" | "not-needed">;
+    answeringLaunchWorkBuddyBrowserLogin: () => Promise<boolean>;
+    answeringCancelWorkBuddyBrowserLogin: () => void;
     answeringLaunchProviderLogin: (provider: CliProviderId) => Promise<void>;
     answeringRemoveOpenAIKey: () => Promise<boolean>;
+    answeringRemoveDeepSeekKey: () => Promise<boolean>;
     answeringConnectProvider: (config: RunConfig, apiKey?: string) => Promise<import("@ocs-desktop/common").AnswerConnection>;
     answeringStartRun: (request: StartRunRequest) => RunSnapshot;
     answeringGetRun: (runId: string) => RunSnapshot;

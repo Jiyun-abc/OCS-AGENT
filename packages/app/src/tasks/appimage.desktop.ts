@@ -66,7 +66,7 @@ export function integrateAppImageDesktop() {
 	try {
 		const desktopContent = [
 			'[Desktop Entry]',
-			'Name=OCS Desktop Community',
+			'Name=OCS AGENT',
 			'Comment=OCS 浏览器自动化神器，一键浏览器多开，用户脚本环境一键配置。',
 			// desktop entry 规范：路径含空格需双引号包裹
 			`Exec="${appImagePath}"`,

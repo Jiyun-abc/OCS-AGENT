@@ -1,9 +1,12 @@
 import { EventEmitter } from 'events';
+import { promises as fs } from 'fs';
+import os from 'os';
+import path from 'path';
 import { PassThrough } from 'stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { workBuddyModelLabel } from '@ocs-desktop/common';
 import type { QuestionSnapshot } from '@ocs-desktop/common';
-import { listWorkBuddyModels, WorkBuddyProvider } from '../src/answering/workbuddy';
+import { authorizeWorkBuddy, findWorkBuddy, listWorkBuddyModels, WorkBuddyProvider } from '../src/answering/workbuddy';
 
 const spawn = vi.hoisted(() => vi.fn());
 vi.mock('child_process', () => ({ spawn }));
@@ -80,6 +83,100 @@ function runWithCatalog(loginRequired = false) {
 }
 
 afterEach(() => vi.unstubAllEnvs());
+
+function mockAuthorization(
+	onRequest: (id: number, method: string, params: unknown, send: (event: object) => void) => void
+) {
+	const child = Object.assign(new EventEmitter(), {
+		stdin: new PassThrough(),
+		stdout: new PassThrough(),
+		stderr: new PassThrough(),
+		kill: vi.fn(() => {
+			child.stdout.end();
+			queueMicrotask(() => child.emit('close', null, 'SIGTERM'));
+		})
+	});
+	const send = (event: object) => queueMicrotask(() => child.stdout.write(`${JSON.stringify(event)}\n`));
+	child.stdin.on('data', (value: Buffer) => {
+		const { id, method, params } = JSON.parse(value.toString());
+		onRequest(id, method, params, send);
+	});
+	spawn.mockImplementationOnce((_file, _args, { signal }: { signal: AbortSignal }) => {
+		signal.addEventListener('abort', () => child.kill(), { once: true });
+		return child;
+	});
+	return child;
+}
+
+it('仅打开 CLI 提供的腾讯国内站授权页，等授权确认后才返回', async () => {
+	const url = 'https://copilot.tencent.com/login?state=test';
+	const openBrowser = vi.fn().mockResolvedValue(undefined);
+	let confirm!: () => void;
+	mockAuthorization((id, method, params, send) => {
+		if (method === 'initialize') send({ id, result: { protocolVersion: 1, authMethods: [{ id: 'internal' }] } });
+		else if (method === 'authenticate') {
+			expect(params).toEqual({ methodId: 'internal' });
+			send({ method: '_codebuddy.ai/authUrl', params: { authUrl: url } });
+			send({ method: '_codebuddy.ai/authUrl', params: { authUrl: url } });
+			confirm = () => send({ id, result: {} });
+		}
+	});
+	const authorization = authorizeWorkBuddy(
+		{ executable: 'codebuddy', args: [] },
+		openBrowser,
+		AbortSignal.timeout(1000)
+	);
+	const settled = vi.fn();
+	const done = authorization.then(settled);
+	await vi.waitFor(() => expect(openBrowser).toHaveBeenCalledExactlyOnceWith(url));
+	expect(settled).not.toHaveBeenCalled();
+	confirm();
+	await done;
+	expect(settled).toHaveBeenCalledOnce();
+});
+
+it('拒绝 CLI 返回的非官方域名，并在用户取消时终止等待', async () => {
+	const openBrowser = vi.fn().mockResolvedValue(undefined);
+	const cli = { executable: 'codebuddy', args: [] };
+	const controller = new AbortController();
+	mockAuthorization((id, method, _params, send) => {
+		if (method === 'initialize') send({ id, result: { protocolVersion: 1, authMethods: [{ id: 'internal' }] } });
+		else
+			send({ method: '_codebuddy.ai/authUrl', params: { authUrl: 'https://copilot.tencent.com.example.com/login' } });
+	});
+	await expect(authorizeWorkBuddy(cli, openBrowser, controller.signal)).rejects.toMatchObject({
+		code: 'WORKBUDDY_BROWSER_LOGIN_FAILED'
+	});
+	expect(openBrowser).not.toHaveBeenCalled();
+
+	const waiting = mockAuthorization((id, method, _params, send) => {
+		if (method === 'initialize') send({ id, result: { protocolVersion: 1, authMethods: [{ id: 'internal' }] } });
+		else send({ method: '_codebuddy.ai/authUrl', params: { authUrl: 'https://copilot.tencent.com/login' } });
+	});
+	const result = expect(authorizeWorkBuddy(cli, openBrowser, controller.signal)).rejects.toMatchObject({
+		code: 'PROVIDER_TIMEOUT'
+	});
+	await vi.waitFor(() => expect(openBrowser).toHaveBeenCalledOnce());
+	controller.abort();
+	await result;
+	expect(waiting.kill).toHaveBeenCalledOnce();
+});
+
+it.runIf(process.platform === 'win32')('Windows PATH 未刷新时也能找到官方目录的独立 CLI', async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ocs-workbuddy-test-'));
+	vi.stubEnv('APPDATA', directory);
+	vi.stubEnv('LOCALAPPDATA', directory);
+	vi.stubEnv('PATH', '');
+	try {
+		const bin = path.join(directory, 'codebuddy', 'bin');
+		const executable = path.join(bin, 'codebuddy.exe');
+		await fs.mkdir(bin, { recursive: true });
+		await fs.writeFile(executable, '');
+		await expect(findWorkBuddy()).resolves.toEqual({ executable, args: [] });
+	} finally {
+		await fs.rm(directory, { force: true, recursive: true });
+	}
+});
 
 it('同名 HY4 Flash 保留各自的模型 ID、积分倍率和下拉框标签', async () => {
 	runWithCatalog();

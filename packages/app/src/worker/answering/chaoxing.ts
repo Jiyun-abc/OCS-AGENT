@@ -434,8 +434,21 @@ function inspectQuestion(
 		: null;
 	const fillRows = fillCount ? list<HTMLElement>('.blankItemDiv') : [];
 	const chapterFill = !!item || (!!fillCount && fillRows.length > 0);
+	// 作业和测验的每一空放在独立的编辑区，可能在 iframe 内编辑、由外层 textarea 提交。
+	const fillArea = '.textDIV, .eidtDiv';
+	const examRows =
+		!reading && !chapterFill && (type === '2' || type === '4')
+			? list<HTMLElement>(fillArea).filter(
+					(row) => visible(row) && !title?.contains(row) && !row.querySelector(fillArea)
+			  )
+			: [];
+	const namedFill = /^\s*[\d.、\s]*[【[(（]?填空题/.test(text(title ?? null));
+	const examFill =
+		(type === '4' || examRows.length > 1 || namedFill) &&
+		examRows.some((row) => row.querySelector('iframe, input[type="text"], input:not([type])'));
 	const subjective =
-		['2', '5', '6', '7', '9', '10'].includes(type ?? '') && !(type === '2' && (chapterFill || blanks.length > 1));
+		['2', '5', '6', '7', '9', '10'].includes(type ?? '') &&
+		!(type === '2' && (chapterFill || examFill || namedFill || blanks.length > 1));
 	const kind: QuestionSnapshot['kind'] =
 		type === '0'
 			? 'single'
@@ -464,7 +477,7 @@ function inspectQuestion(
 	const owner = root.ownerDocument;
 	const view = owner.defaultView as (Window & { UE?: { instants?: Record<string, Editor> } }) | null;
 	const richEditors =
-		subjective || chapterFill
+		subjective || chapterFill || examFill
 			? Object.values(view?.UE?.instants ?? {}).filter(
 					(editor) =>
 						!!editor?.iframe &&
@@ -517,8 +530,8 @@ function inspectQuestion(
 		const value = editorContent();
 		return !!value && value === savedEditorContent();
 	};
-	function writeEditor(target: Editor, input: string) {
-		// 通过编辑器 API 同步至平台表单。模型文字使用 DOM 文本节点转义。
+	function editorHtml(input: string) {
+		// 模型文字使用 DOM 文本节点转义。
 		const container = owner.createElement('div');
 		for (const line of input.split('\n')) {
 			const paragraph = owner.createElement('p');
@@ -526,7 +539,10 @@ function inspectQuestion(
 			else paragraph.append(owner.createElement('br'));
 			container.append(paragraph);
 		}
-		target.setContent?.(container.innerHTML);
+		return container.innerHTML;
+	}
+	function writeEditor(target: Editor, input: string) {
+		target.setContent?.(editorHtml(input));
 		target.sync?.();
 	}
 	function writeSubjective(value: string) {
@@ -581,7 +597,43 @@ function inspectQuestion(
 			  })
 			: [];
 	const richFillReady = editorFields.length > 0 && editorFields.every((entry) => !!entry?.target);
-	const pendingEditors = !!editorFields.length && editorFields.every(Boolean) && !richFillReady;
+	const examFields = examFill
+		? examRows.map((row) => {
+				const fields = row.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(
+					'textarea, input[type="text"], input:not([type])'
+				);
+				const frames = Array.from(row.querySelectorAll('iframe')).filter(visible);
+				const field = fields.length === 1 ? fields[0] : undefined;
+				if (!field?.name || !field.form?.contains(root) || field.matches(':disabled, [readonly]') || frames.length > 1)
+					return undefined;
+				const frame = frames[0];
+				if (!frame) return visible(field) ? { field } : undefined;
+				const body = frame.contentDocument?.body;
+				if (field.tagName !== 'TEXTAREA' || visible(field) || !body?.isContentEditable) return undefined;
+				const target = richEditors.find((editor) => editor.iframe === frame && editor.textarea === field);
+				return { field, frame, body, target };
+		  })
+		: [];
+	const examFillReady =
+		!!examFields.length &&
+		examFields.length <= 40 &&
+		examFields.every(Boolean) &&
+		new Set(examFields.map((entry) => entry?.field.name)).size === examFields.length &&
+		blanks.every((blank) => examFields.some((entry) => entry?.field === blank));
+	const pendingEditors =
+		(!!editorFields.length && editorFields.every(Boolean) && !richFillReady) ||
+		(examFill &&
+			examRows.some((row, index) => {
+				if (examFields[index]) return false;
+				const frame = row.querySelector('iframe');
+				const field = row.querySelector('textarea[name]');
+				return (
+					!!frame?.contentDocument &&
+					!!field &&
+					!field.matches(':disabled, [readonly]') &&
+					!frame.contentDocument.body?.isContentEditable
+				);
+			}));
 	const cleanFillText = (value: string) =>
 		value
 			.replace(/[\u200B\uFEFF]/g, '')
@@ -594,6 +646,19 @@ function inspectQuestion(
 	}
 	const getEditorText = (target: Editor) =>
 		getFormText(readingFill ? target.getContent?.() ?? '' : target.body?.innerHTML ?? '');
+	const examAnswerComplete = (entry: NonNullable<(typeof examFields)[number]>, desired?: string) => {
+		const { body, field, frame } = entry;
+		if (!field.isConnected) return false;
+		if (!body) return desired === undefined ? !!cleanFillText(field.value) : field.value === desired;
+		const answer = subjectiveContent(body.innerHTML);
+		return (
+			frame?.isConnected &&
+			frame.contentDocument?.body === body &&
+			!!answer &&
+			answer === subjectiveContent(field.value) &&
+			(desired === undefined || answer === subjectiveContent(editorHtml(desired.replace(/\r\n?/g, '\n'))))
+		);
+	};
 	function writeBlanks(answers: string[]) {
 		if (chapterFill) {
 			for (const [index, entry] of editorFields.entries()) {
@@ -611,6 +676,26 @@ function inspectQuestion(
 					getFormText(entry.preview.innerHTML) === desired
 				);
 			});
+		}
+		if (examFill) {
+			for (const [index, entry] of examFields.entries()) {
+				if (!entry?.field.isConnected || guard()) return false;
+				const { field, body, frame, target } = entry;
+				const value = answers[index];
+				if (body) {
+					if (!frame?.isConnected || frame.contentDocument?.body !== body || !body.isContentEditable) return false;
+					if (target) writeEditor(target, value.replace(/\r\n?/g, '\n'));
+					else {
+						const html = editorHtml(value.replace(/\r\n?/g, '\n'));
+						body.innerHTML = html;
+						field.value = html;
+						body.dispatchEvent(new Event('input', { bubbles: true }));
+					}
+				} else field.value = value;
+				field.dispatchEvent(new Event('input', { bubbles: true }));
+				field.dispatchEvent(new Event('change', { bubbles: true }));
+			}
+			return examFields.every((entry, index) => !!entry && examAnswerComplete(entry, answers[index]));
 		}
 		blanks.forEach((blank, index) => {
 			blank.value = answers[index];
@@ -814,6 +899,8 @@ function inspectQuestion(
 	);
 	const fillReady = chapterFill
 		? richFillReady
+		: examFill
+		? examFillReady
 		: blanks.length > 0 && blanks.length <= 40 && blanks.every((blank) => !blank.disabled && !blank.readOnly);
 	const incompleteContent =
 		!visible(root) ||
@@ -868,6 +955,14 @@ function inspectQuestion(
 						entry?.target &&
 						(getEditorText(entry.target) || entry.target.body?.querySelector('img, video, audio, iframe'))
 			  )
+			: examFill
+			? examFields.some(
+					(entry) =>
+						entry &&
+						(entry.body
+							? subjectiveContent(entry.body.innerHTML) || subjectiveContent(entry.field.value)
+							: cleanFillText(entry.field.value))
+			  )
 			: selected().some(Boolean) || blanks.some((blank) => !!blank.value.trim()) || !!readingAnswer?.value.trim();
 	const answerComplete = () =>
 		!unsupportedReason &&
@@ -881,6 +976,8 @@ function inspectQuestion(
 					const answer = getEditorText(entry.target);
 					return !!answer && getFormText(entry.field.value) === answer;
 			  })
+			: examFill
+			? examFields.every((entry) => !!entry && examAnswerComplete(entry))
 			: kind === 'completion'
 			? blanks.every((blank) => !!blank.value.trim())
 			: readingAnswer
@@ -898,9 +995,11 @@ function inspectQuestion(
 		values,
 		matchItems,
 		matchingControls: matchAnswer && matchRows.map(({ id, values }) => [id, values]),
-		blanks: chapterFill ? expectedBlanks : blanks.length,
+		blanks: chapterFill ? expectedBlanks : examFill ? examFields.length : blanks.length,
 		blankIds: chapterFill
 			? editorFields.map((entry) => entry?.field.id)
+			: examFill
+			? examFields.map((entry) => entry && [entry.field.name, entry.field.id, entry.frame?.id])
 			: blanks.map((blank) => blank.id || blank.name),
 		subjectiveControl: editor?.iframe?.id || editor?.container?.id || editableField?.id || textArea?.id,
 		controlValues: controls.map(({ input }) => input?.value),
@@ -964,6 +1063,8 @@ function inspectQuestion(
 					? [readSubjective(), savedSubjective?.value, (editor?.body ?? editableField)?.innerHTML]
 					: chapterFill
 					? editorFields.map((entry) => [entry?.field.value, entry?.target && getEditorText(entry.target)])
+					: examFill
+					? examFields.map((entry) => [entry?.field.value, entry?.body?.innerHTML])
 					: kind === 'completion'
 					? blanks.map(({ value }) => value)
 					: [selected(), readingAnswer?.value]
@@ -976,7 +1077,7 @@ function inspectQuestion(
 		passage,
 		values,
 		matchItems,
-		blanks: subjective ? 0 : chapterFill ? editorFields.length : blanks.length,
+		blanks: subjective ? 0 : chapterFill ? editorFields.length : examFill ? examFields.length : blanks.length,
 		images,
 		captureAncestorDepth,
 		listening,

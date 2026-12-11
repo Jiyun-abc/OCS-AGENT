@@ -1,5 +1,6 @@
 import * as answering from '../answering/controller';
 import * as answeringSettings from '../answering/settings';
+import { offerWorkBuddyCliInstall } from '../answering/workbuddy-install';
 import { app, shell, clipboard, safeStorage, nativeTheme } from 'electron';
 import { Logger } from '../logger';
 import { autoLaunch } from '../tasks/auto.launch';
@@ -85,8 +86,12 @@ export const methods = {
 	answeringSetConfig: (config: RunConfig) => answeringSettings.setAnswerConfig(config),
 	answeringHasOpenAIKey: () => answeringSettings.hasAnswerKey(),
 	answeringTraeLoginCommand: () => answeringSettings.traeLoginCommand(),
+	answeringOfferWorkBuddyCliInstall: () => offerWorkBuddyCliInstall(),
+	answeringLaunchWorkBuddyBrowserLogin: () => answeringSettings.launchWorkBuddyBrowserLogin(),
+	answeringCancelWorkBuddyBrowserLogin: () => answeringSettings.cancelWorkBuddyBrowserLogin(),
 	answeringLaunchProviderLogin: (provider: CliProviderId) => answeringSettings.launchProviderLogin(provider),
 	answeringRemoveOpenAIKey: () => answeringSettings.setAnswerKey(''),
+	answeringRemoveDeepSeekKey: () => answeringSettings.setAnswerKey('', 'deepseek'),
 	answeringConnectProvider: (config: RunConfig, apiKey?: string) =>
 		answeringSettings.connectAnswerProvider(config, apiKey),
 	answeringStartRun: (request: StartRunRequest): RunSnapshot => answering.startRun(request),

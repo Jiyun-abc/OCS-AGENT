@@ -60,6 +60,17 @@
 					key="settings"
 					header="答题智能体和复核设置"
 				>
+					<a-alert
+						v-if="workBuddyBrowserLogin"
+						type="info"
+					>
+						请在腾讯官方网页完成 WorkBuddy 国内站授权。完成后，OCS 会自动验证连接。
+						<a-button
+							type="text"
+							@click="cancelWorkBuddyBrowserLogin"
+							>取消授权</a-button
+						>
+					</a-alert>
 					<a-form
 						v-if="settings"
 						:model="settings"
@@ -80,6 +91,7 @@
 									<a-radio value="workbuddy">WorkBuddy · 同账号订阅积分</a-radio>
 									<a-radio value="trae">TRAE · 企业旗舰版 CLI 2.0</a-radio>
 									<a-radio value="openai">OpenAI API · API 账户计费</a-radio>
+									<a-radio value="deepseek">DeepSeek API · API 账户计费</a-radio>
 								</a-space>
 							</a-radio-group>
 						</a-form-item>
@@ -93,13 +105,13 @@
 								fill
 							>
 								<a-space
-									v-if="providerId === 'openai'"
+									v-if="apiProvider"
 									wrap
 								>
 									<a-input-password
 										v-model="apiKey"
 										:disabled="busy || active"
-										:placeholder="authorized ? '已保存密钥，可在此更换' : '输入 OpenAI API Key'"
+										:placeholder="authorized ? '已保存密钥，可在此更换' : `输入 ${apiProviderNames[apiProvider]} Key`"
 										allow-clear
 									/>
 									<a-button
@@ -113,15 +125,23 @@
 									<a-button
 										type="primary"
 										:loading="connecting"
-										:disabled="busy || active || (providerId === 'openai' && !authorized && !apiKey.trim())"
-										@click="connectProvider"
+										:disabled="busy || active || (!!apiProvider && !authorized && !apiKey.trim())"
+										@click="connectProvider()"
 									>
 										{{ waitingForLogin ? '等待登录' : verified || configured ? '重新验证连接' : '一键连接' }}
 									</a-button>
 									<a-button
 										type="text"
 										@click="openProviderGuide"
-										>{{ providerId === 'openai' ? '获取 API Key' : '官方安装说明' }}</a-button
+										>{{ apiProvider ? '获取 API Key' : '官方安装说明' }}</a-button
+									>
+									<a-button
+										v-if="providerId === 'workbuddy' && windows"
+										type="text"
+										:disabled="busy || active"
+										@click="connectProvider(false, true)"
+										>使用终端登录</a-button
+									>
 									>
 									<a-button
 										v-if="providerId === 'trae' || loginCommand"
@@ -132,7 +152,12 @@
 								</a-space>
 								<span>{{ providerHint }}</span>
 								<a-alert
-									v-if="waitingForLogin"
+									v-if="preparingWorkBuddy"
+									type="info"
+									>正在准备 WorkBuddy Code CLI。确认安装后，下载可能需要几分钟。</a-alert
+								>
+								<a-alert
+									v-else-if="waitingForLogin && !workBuddyBrowserLogin"
 									type="info"
 								>
 									{{
@@ -300,6 +325,9 @@
 				<template v-else-if="providerId === 'trae'">
 					允许通过 TraeCode CLI 发送本次任务中待答题的题干、选项、题图和听力转写，使用 TRAE 登录账号的额度。
 				</template>
+				<template v-else-if="providerId === 'deepseek'">
+					允许将本次任务中待答题的题干、选项、题图和听力转写发送给 DeepSeek。API 使用按账户计费。
+				</template>
 				<template v-else>
 					允许将本次任务中待答题的题干、选项、题图和听力转写发送给 OpenAI。请求关闭 Responses 存储，API 使用按账户计费。
 				</template>
@@ -351,7 +379,9 @@
 					<template v-if="run.summary.unsupported">
 						· {{ run.summary.unsupported }} 题的题面或控件无法处理，需手动答题
 					</template>
-					<template v-if="run.providerFailure?.upstreamCode === 'credit_balance_exhausted'">
+					<template
+						v-if="run.providerId === 'openai' && run.providerFailure?.upstreamCode === 'credit_balance_exhausted'"
+					>
 						· 此 API Key 所属组织的 OpenAI API 预付余额已用完。补足余额后，点击「重新探测并继续」。
 					</template>
 					<template v-else-if="run.blockedReason"> · {{ codeMessage(run.blockedReason) }}</template>
@@ -610,12 +640,15 @@ import { Message } from '@arco-design/web-vue';
 import {
 	ANSWERING_VERSION,
 	CLI_LOGIN_ERRORS,
+	DEEPSEEK_ANSWER_MODELS,
 	DEFAULT_WORKBUDDY_CONCURRENCY,
 	MAX_SUBJECTIVE_LENGTH,
 	MAX_CODEX_CONCURRENCY,
 	MAX_WORKBUDDY_CONCURRENCY,
 	OPENAI_ANSWER_MODELS,
 	TRAE_DEFAULT_MODEL,
+	deepSeekEffortsForModel,
+	isApiProvider,
 	isCliProvider,
 	isConnectableProvider,
 	isTerminalRun,
@@ -626,6 +659,7 @@ import {
 import type {
 	AnswerTab,
 	AnswerConnection,
+	ApiProviderId,
 	CliProviderId,
 	CodexStatus,
 	AnswerValue,
@@ -653,12 +687,15 @@ const pageId = ref('');
 const run = ref<RunSnapshot>();
 const settings = ref<RunConfig>();
 const apiKey = ref('');
-const authorized = ref(false);
+const savedKeys = ref<Record<ApiProviderId, boolean>>({ openai: false, deepseek: false });
+const apiProviderNames: Record<ApiProviderId, string> = { openai: 'OpenAI API', deepseek: 'DeepSeek API' };
 const codexStatus = ref<CodexStatus>();
 const providerId = computed(() => {
 	const id = settings.value?.primaryProvider;
 	return isConnectableProvider(id) ? id : undefined;
 });
+const apiProvider = computed(() => (isApiProvider(providerId.value) ? providerId.value : undefined));
+const authorized = computed(() => !!apiProvider.value && savedKeys.value[apiProvider.value]);
 const concurrencySettings = computed(() => {
 	if (providerId.value === 'codex') {
 		return { field: 'codexConcurrency', max: MAX_CODEX_CONCURRENCY, defaultValue: MAX_CODEX_CONCURRENCY } as const;
@@ -690,9 +727,11 @@ const questionConcurrency = computed({
 });
 const runConcurrency = computed(() => run.value?.workBuddyConcurrency ?? run.value?.codexConcurrency);
 const runProviderName = computed(() => {
-	if (run.value?.providerId === 'workbuddy') return 'WorkBuddy';
-	if (run.value?.providerId === 'trae') return 'TRAE';
-	return run.value?.providerId === 'codex' ? 'Codex' : 'OpenAI API';
+	const id = run.value?.providerId;
+	if (isApiProvider(id)) return apiProviderNames[id];
+	if (id === 'workbuddy') return 'WorkBuddy';
+	if (id === 'trae') return 'TRAE';
+	return 'Codex';
 });
 const usageRows = computed(() => {
 	const current = run.value;
@@ -708,6 +747,8 @@ function formatUsage(value: number, reports: number, settledCalls: number) {
 	return usageNumber.format(value) + (missing ? `（${missing} 次未返回）` : '');
 }
 const connecting = ref(false);
+const preparingWorkBuddy = ref(false);
+const workBuddyBrowserLogin = ref(false);
 const waitingForLogin = ref<CliProviderId>();
 const savedConfig = ref<RunConfig>();
 const lastConnection = ref<Omit<AnswerConnection, 'codex'>>();
@@ -715,9 +756,7 @@ const connectionError = ref('');
 const providerModels = computed(() =>
 	lastConnection.value?.config.primaryProvider === providerId.value ? lastConnection.value?.models ?? [] : []
 );
-const canReuseLogin = computed(
-	() => !!providerId.value && !apiKey.value && (providerId.value !== 'openai' || authorized.value)
-);
+const canReuseLogin = computed(() => !!providerId.value && !apiKey.value && (!apiProvider.value || authorized.value));
 const verified = computed(
 	() => canReuseLogin.value && sameConnectionSettings(settings.value, lastConnection.value?.config)
 );
@@ -742,14 +781,19 @@ const providerGuides = {
 	codex: 'https://learn.chatgpt.com/docs/codex/cli',
 	workbuddy: 'https://www.codebuddy.cn/docs/cli/installation',
 	trae: 'https://docs.trae.cn/cli_get-started-with-trae-cli-2',
-	openai: 'https://platform.openai.com/api-keys'
+	openai: 'https://platform.openai.com/api-keys',
+	deepseek: 'https://platform.deepseek.com/api_keys'
 };
 const providerHint = computed(() => {
 	if (providerId.value === 'trae') return 'TRAE 中国版 CLI 2.0 需要企业旗舰版账号。模型留空时使用 CLI 默认模型。';
+	if (providerId.value === 'workbuddy')
+		return windows
+			? '连接需要 WorkBuddy Code CLI。首次连接会在浏览器中打开国内站授权，其他账号可选择使用终端登录。'
+			: '连接需要 WorkBuddy Code CLI。首次连接会在浏览器中打开国内站授权，其他账号可复制终端登录命令。';
 	if (windows && isCliProvider(providerId.value)) return '未登录时，一键连接会打开 PowerShell 并启动登录。';
 	if (providerId.value === 'codex') return '使用本机 Codex 的 ChatGPT 登录和额度。';
-	if (providerId.value === 'workbuddy')
-		return '首次使用请复制登录命令，在终端打开 OCS 专用配置，再用 WorkBuddy 账号登录。';
+	if (providerId.value === 'deepseek')
+		return '密钥会在测试成功后加密保存在本机。有题图的练习请将主答及复核模型选为 deepseek-flash。';
 	return '密钥会在测试成功后加密保存在本机。';
 });
 const loginCommand = computed(() => {
@@ -762,10 +806,11 @@ const loginCommand = computed(() => {
 });
 const modelOptions = computed(() => {
 	const catalog = providerModels.value;
+	const apiModels: readonly string[] = apiProvider.value === 'deepseek' ? DEEPSEEK_ANSWER_MODELS : OPENAI_ANSWER_MODELS;
 	const choices = catalog.length
 		? catalog
-		: providerId.value === 'openai'
-		? OPENAI_ANSWER_MODELS.map((id) => ({ id, name: id }))
+		: apiProvider.value
+		? apiModels.map((id) => ({ id, name: id }))
 		: providerId.value === 'trae'
 		? [{ id: TRAE_DEFAULT_MODEL, name: 'TRAE 默认模型' }]
 		: [];
@@ -795,9 +840,9 @@ const effortLabels: Record<ReasoningEffort, string> = {
 const reviewerModel = computed(() => settings.value?.reviewerModelId || settings.value?.modelId || '');
 
 function modelEfforts(model: string) {
-	return providerId.value === 'openai'
-		? reasoningEffortsForModel(model)
-		: providerModels.value.find(({ id }) => id === model)?.efforts ?? [];
+	if (apiProvider.value === 'openai') return reasoningEffortsForModel(model);
+	if (apiProvider.value === 'deepseek') return deepSeekEffortsForModel(model);
+	return providerModels.value.find(({ id }) => id === model)?.efforts ?? [];
 }
 
 function effortOptions(model: string) {
@@ -885,14 +930,14 @@ function codeMessage(code: string) {
 		REVIEW_INCONSISTENT: '至少一轮复核存在分歧或不确定。',
 		REVIEW_STALE: '审核已失效，请刷新运行状态。',
 		PROVIDER_UNAUTHORIZED: '请检查密钥和系统凭证存储。',
-		PROVIDER_UNAVAILABLE: 'OpenAI 或代理服务暂未完成请求，请稍后重试。',
-		PROVIDER_NETWORK: '连接 OpenAI 时发生网络错误，请检查当前代理或网络。',
+		PROVIDER_UNAVAILABLE: '答题服务暂未完成请求，请稍后重试。',
+		PROVIDER_NETWORK: '连接答题服务时发生网络错误，请检查当前代理或网络。',
 		PROVIDER_TIMEOUT: '等待答题供应商响应超时，请稍后重试。',
-		PROVIDER_ACCESS_DENIED: 'OpenAI 拒绝访问，请检查 API 项目权限和接入区域。',
+		PROVIDER_ACCESS_DENIED: '答题服务拒绝访问，请检查 API 账号权限和接入区域。',
 		PROVIDER_QUOTA: '当前供应商余额或额度不足，请检查所选账号的用量。',
-		PROVIDER_RATE_LIMITED: 'OpenAI 请求触发限流，请稍后再试。',
+		PROVIDER_RATE_LIMITED: '答题服务请求触发限流，请稍后再试。',
 		PROVIDER_MODEL_UNAVAILABLE: '当前账号无法使用所选模型，或未发现可选模型。可尝试手动输入账号支持的模型 ID。',
-		PROVIDER_REQUEST_INVALID: 'OpenAI 拒绝了请求参数，请查看错误代码。',
+		PROVIDER_REQUEST_INVALID: '答题服务拒绝了请求参数，请查看错误代码。',
 		PROVIDER_BAD_OUTPUT: 'Agent 返回的结果未通过结构或题目校验。',
 		CODEX_NOT_FOUND: '未找到本机 Codex。请安装 Codex 客户端或 CLI。',
 		CODEX_LOGIN_REQUIRED: '请在本机 Codex 使用 ChatGPT 账号登录，然后刷新连接。',
@@ -903,7 +948,9 @@ function codeMessage(code: string) {
 		TRAE_LOGIN_REQUIRED: 'TRAE 登录尚未完成。请使用有 CLI 权限的企业旗舰版账号授权。',
 		PROVIDER_LOGIN_WINDOW_FAILED: '无法打开 PowerShell 登录窗口。请复制登录命令，在 PowerShell 手动执行。',
 		TRAE_UNAVAILABLE: 'TRAE 调用失败。请检查 CLI 2.0 版本、账号权限、网络和本机沙箱初始化。',
-		WORKBUDDY_NOT_FOUND: '未找到 WorkBuddy Code CLI。请安装官方 codebuddy 命令后重试。',
+		WORKBUDDY_NOT_FOUND: '未找到 WorkBuddy Code CLI。请按官方安装说明安装，并用 codebuddy --version 验证后重试。',
+		WORKBUDDY_INSTALL_FAILED: 'WorkBuddy Code CLI 安装失败。请检查网络后重新连接，或按官方安装说明手动安装。',
+		WORKBUDDY_BROWSER_LOGIN_FAILED: '浏览器授权未完成。请重试，或使用终端登录。',
 		WORKBUDDY_LOGIN_REQUIRED: '请在 ~/.ocs-workbuddy-code 的 CLI 配置中登录 WorkBuddy 订阅账号。',
 		WORKBUDDY_CONFIG_UNSUPPORTED: 'WorkBuddy 专用配置检测到自定义模型。请使用官方订阅模型。',
 		WORKBUDDY_UNAVAILABLE: 'WorkBuddy CLI 请求未完成。请检查 CLI 版本、账号权限和网络。',
@@ -976,6 +1023,7 @@ const unsubscribe = onRendererEvent('answering-run', (uid, runId, seq) => {
 onUnmounted(() => {
 	if (refreshTimer) clearTimeout(refreshTimer);
 	unsubscribe();
+	cancelWorkBuddyBrowserLogin();
 });
 watch(
 	() => gate.value?.reviewToken,
@@ -989,6 +1037,7 @@ watch([pageId, () => selected.value?.url, () => selected.value?.taskId], () => {
 });
 watch(visible, (open) => {
 	if (!open) {
+		cancelWorkBuddyBrowserLogin();
 		apiKey.value = '';
 		savedConfig.value = undefined;
 		lastConnection.value = undefined;
@@ -1025,7 +1074,7 @@ async function showPanel() {
 	const settingsBefore = settings.value ? JSON.stringify(settings.value) : '';
 	const savedBefore = savedConfig.value ? JSON.stringify(savedConfig.value) : '';
 	try {
-		const [{ config, hasKey, lastConnection: connection }, browserRun] = await Promise.all([
+		const [{ config, hasKey, hasDeepSeekKey, lastConnection: connection }, browserRun] = await Promise.all([
 			bridge.methods.answeringGetSettings(),
 			bridge.methods.answeringGetBrowserRun(props.browserUid)
 		]);
@@ -1035,7 +1084,7 @@ async function showPanel() {
 			(!settings.value || JSON.stringify(settings.value) === settingsBefore) &&
 			(!savedConfig.value || JSON.stringify(savedConfig.value) === savedBefore);
 		if (!connecting.value) {
-			authorized.value = hasKey;
+			savedKeys.value = { openai: hasKey, deepseek: hasDeepSeekKey };
 			lastConnection.value = connection;
 			if (unchanged) {
 				settings.value = config;
@@ -1093,10 +1142,15 @@ function closeBrowser() {
 }
 
 function removeKey() {
+	const id = apiProvider.value;
+	if (!id) return;
 	return action(async () => {
-		authorized.value = await bridge.methods.answeringRemoveOpenAIKey();
+		savedKeys.value[id] =
+			id === 'deepseek'
+				? await bridge.methods.answeringRemoveDeepSeekKey()
+				: await bridge.methods.answeringRemoveOpenAIKey();
 		apiKey.value = '';
-		if (lastConnection.value?.config.primaryProvider === 'openai') lastConnection.value = undefined;
+		if (lastConnection.value?.config.primaryProvider === id) lastConnection.value = undefined;
 	});
 }
 
@@ -1125,19 +1179,32 @@ async function copyLoginCommand() {
 	}
 }
 
-function connectProvider() {
+function cancelWorkBuddyBrowserLogin() {
+	if (workBuddyBrowserLogin.value) {
+		return bridge.methods.answeringCancelWorkBuddyBrowserLogin().catch(() => {});
+	}
+}
+
+function connectProvider(offerInstallOnly = false, useTerminal = false) {
 	if (active.value || !settings.value || !providerId.value) return;
 	const config = { ...settings.value };
-	const key = providerId.value === 'openai' ? apiKey.value.trim() : '';
+	const key = isApiProvider(config.primaryProvider) ? apiKey.value.trim() : '';
 	return action(async () => {
 		connecting.value = true;
 		connectionError.value = '';
 		try {
+			if (windows && config.primaryProvider === 'workbuddy') {
+				preparingWorkBuddy.value = true;
+				const installation = await bridge.methods.answeringOfferWorkBuddyCliInstall().finally(() => {
+					preparingWorkBuddy.value = false;
+				});
+				if (installation === 'cancelled' || (offerInstallOnly && installation !== 'installed')) return;
+			} else if (offerInstallOnly) return;
+			if (!visible.value || active.value || providerId.value !== config.primaryProvider) return;
 			const connect = () => bridge.methods.answeringConnectProvider(config, key || undefined);
 			const result = await connect().catch(async (failure: unknown) => {
 				const provider = config.primaryProvider;
 				if (
-					!windows ||
 					!visible.value ||
 					!isCliProvider(provider) ||
 					!(failure instanceof Error) ||
@@ -1146,14 +1213,21 @@ function connectProvider() {
 					throw failure;
 				waitingForLogin.value = provider;
 				try {
-					await bridge.methods.answeringLaunchProviderLogin(provider);
+					if (provider === 'workbuddy' && !useTerminal) {
+						workBuddyBrowserLogin.value = true;
+						if (!(await bridge.methods.answeringLaunchWorkBuddyBrowserLogin())) return;
+					} else {
+						if (!windows) throw failure;
+						await bridge.methods.answeringLaunchProviderLogin(provider);
+					}
 				} finally {
 					waitingForLogin.value = undefined;
+					workBuddyBrowserLogin.value = false;
 				}
 				if (visible.value && !active.value) return connect();
 			});
 			if (!result) return;
-			if (key) authorized.value = true;
+			if (key && isApiProvider(config.primaryProvider)) savedKeys.value[config.primaryProvider] = true;
 			if (!visible.value) return;
 			apiKey.value = '';
 			settings.value = result.config;
@@ -1188,6 +1262,7 @@ function selectProvider(value: unknown) {
 	connectionError.value = '';
 	codexStatus.value = undefined;
 	consent.value = false;
+	if (value === 'workbuddy' && windows) return connectProvider(true);
 }
 
 function setReasoningEffort(field: 'reasoningEffort' | 'reviewerReasoningEffort', value: unknown) {

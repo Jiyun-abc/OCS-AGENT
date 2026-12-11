@@ -1228,6 +1228,58 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 		}
 	});
 
+	it.each([2, 3, 5])('作业测验富文本填空的 %i 个编辑区按页面顺序回填', async (count) => {
+		const page = await browser.newPage();
+		const blanks = Array.from({ length: count }, (_, index) => `答案 <${index + 1}>`);
+		const rows = blanks
+			.map(
+				(_, index) => `
+			<div class="${index % 2 ? 'eidtDiv' : 'textDIV'}">
+				<span>第${index + 1}空</span>
+				<iframe srcdoc='<body contenteditable="true"></body>'></iframe>
+				<textarea name="answer${index + 1}" hidden></textarea>
+			</div>`
+			)
+			.join('');
+		try {
+			const adapter = await load(
+				page,
+				`
+				<form><div class="questionLi">
+					<h3>1.（填空题）按顺序填写</h3>
+					<input type="hidden" name="type1" value="2">${rows}
+				</div></form>`
+			);
+			const { page: initial } = await adapter.extract();
+			const [item] = initial.questions;
+			expect(item).toMatchObject({ kind: 'completion', blanks: count, unsupportedReason: undefined });
+			await page.frameLocator('iframe').nth(0).locator('body').fill('已有答案');
+			await expect(
+				adapter.apply(initial.pageRevision, item.questionId, item.fingerprint, { blanks }, true)
+			).resolves.toBe('partial');
+			await expect(page.frameLocator('iframe').nth(0).locator('body').textContent()).resolves.toBe('已有答案');
+			const { page: refreshed } = await adapter.extract();
+			const [updated] = refreshed.questions;
+			await expect(
+				adapter.apply(refreshed.pageRevision, updated.questionId, updated.fingerprint, { blanks }, false)
+			).resolves.toBe('applied');
+			const submitted = await page
+				.locator('form')
+				.evaluate((form) => [...new FormData(form as HTMLFormElement).values()]);
+			expect(submitted).toEqual(['2', ...blanks.map((_, index) => `<p>答案 &lt;${index + 1}&gt;</p>`)]);
+			const { page: filled } = await adapter.extract();
+			expect(filled.questions[0]).toMatchObject({ existingAnswer: true, existingAnswerComplete: true });
+			await page
+				.locator('textarea')
+				.last()
+				.evaluate((field) => field.setAttribute('readonly', ''));
+			const { page: disabled } = await adapter.extract();
+			expect(disabled.questions[0].unsupportedReason).toBe('QUESTION_CONTROLS_UNSUPPORTED');
+		} finally {
+			await page.close();
+		}
+	});
+
 	it('按空位编号回填章节翻译题并核验每个编辑器的提交字段', async () => {
 		const page = await browser.newPage();
 		const rows = [1, 2, 3, 4]

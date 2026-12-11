@@ -1,23 +1,39 @@
-import { app, net, safeStorage } from 'electron';
+import { app, net, safeStorage, shell } from 'electron';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import {
 	DEFAULT_ANSWERING_CONFIG,
+	DEEPSEEK_ANSWER_MODELS,
 	OPENAI_ANSWER_MODELS,
 	TRAE_DEFAULT_MODEL,
+	deepSeekEffortsForModel,
+	isApiProvider,
 	isCliProvider,
 	isConnectableProvider,
 	reasoningEffortsForModel,
 	validRunConfig
 } from '@ocs-desktop/common';
-import type { AnswerConnection, CliProviderId, CodexStatus, ProviderId, RunConfig } from '@ocs-desktop/common';
+import type {
+	AnswerConnection,
+	ApiProviderId,
+	CliProviderId,
+	CodexStatus,
+	ProviderId,
+	RunConfig
+} from '@ocs-desktop/common';
 import { StoreData } from '../store';
 import { NetUtils } from '../utils/net';
 import { AnsweringError } from './errors';
-import { OpenAIProvider } from './openai';
+import { DeepSeekProvider, OpenAIProvider } from './openai';
 import { CodexProvider, codexEnvironment, findCodex, readCodexStatus as queryCodexStatus } from './codex';
-import { findWorkBuddy, listWorkBuddyModels, workBuddyEnvironment, WorkBuddyProvider } from './workbuddy';
+import {
+	authorizeWorkBuddy,
+	findWorkBuddy,
+	listWorkBuddyModels,
+	workBuddyEnvironment,
+	WorkBuddyProvider
+} from './workbuddy';
 import { findTrae, traeEnvironment, TraeProvider } from './trae';
 import { launchLoginWindow } from './login-window';
 export { traeLoginCommand } from './trae';
@@ -25,8 +41,8 @@ export { traeLoginCommand } from './trae';
 const validKey = (value: unknown): value is string =>
 	typeof value === 'string' && /^[A-Za-z0-9_-]{16,1024}$/.test(value);
 
-function credentialPath() {
-	return path.join(app.getPath('userData'), 'answering', 'openai.key');
+function credentialPath(provider: ApiProviderId) {
+	return path.join(app.getPath('userData'), 'answering', `${provider}.key`);
 }
 
 export function getAnswerConfig(): RunConfig {
@@ -41,14 +57,15 @@ export function setAnswerConfig(config: RunConfig) {
 }
 
 export async function getAnswerSettings() {
-	const hasKey = await hasAnswerKey();
+	const [hasKey, hasDeepSeekKey] = await Promise.all([hasAnswerKey(), hasAnswerKey('deepseek')]);
 	const lastConnection = StoreData.get().answering?.lastConnection;
 	const restorable =
 		lastConnection &&
 		validRunConfig(lastConnection.config) &&
 		Array.isArray(lastConnection.models) &&
-		(lastConnection.config.primaryProvider !== 'openai' || hasKey);
-	return { config: getAnswerConfig(), hasKey, lastConnection: restorable ? lastConnection : undefined };
+		(lastConnection.config.primaryProvider !== 'openai' || hasKey) &&
+		(lastConnection.config.primaryProvider !== 'deepseek' || hasDeepSeekKey);
+	return { config: getAnswerConfig(), hasKey, hasDeepSeekKey, lastConnection: restorable ? lastConnection : undefined };
 }
 
 function hasSecureStorage() {
@@ -58,20 +75,20 @@ function hasSecureStorage() {
 	);
 }
 
-export async function hasAnswerKey() {
+export async function hasAnswerKey(provider: ApiProviderId = 'openai') {
 	try {
-		await fs.access(credentialPath());
+		await fs.access(credentialPath(provider));
 		return true;
 	} catch {
 		return false;
 	}
 }
 
-export async function setAnswerKey(apiKey: string) {
+export async function setAnswerKey(apiKey: string, provider: ApiProviderId = 'openai') {
 	if (apiKey !== '' && !validKey(apiKey)) {
 		throw new AnsweringError('INVALID_CONFIG');
 	}
-	const filename = credentialPath();
+	const filename = credentialPath(provider);
 	if (apiKey === '') {
 		await fs.rm(filename, { force: true });
 		return false;
@@ -88,16 +105,17 @@ export async function setAnswerKey(apiKey: string) {
 	}
 }
 
-async function openAIProvider(key?: string) {
+async function getApiProvider(provider: ApiProviderId, key?: string) {
 	if (!hasSecureStorage()) throw new AnsweringError('PROVIDER_UNAUTHORIZED');
 	try {
 		if (key === undefined) {
-			const filename = credentialPath();
+			const filename = credentialPath(provider);
 			if ((await fs.stat(filename)).size > 16384) throw new Error();
 			key = safeStorage.decryptString(await fs.readFile(filename));
 		}
 		if (!validKey(key)) throw new Error();
-		return new OpenAIProvider(key, (url, init) => net.fetch(url as string, init));
+		const Provider = provider === 'deepseek' ? DeepSeekProvider : OpenAIProvider;
+		return new Provider(key, (url, init) => net.fetch(url as string, init));
 	} catch {
 		throw new AnsweringError('PROVIDER_UNAUTHORIZED');
 	}
@@ -108,6 +126,32 @@ async function codexConnection() {
 	const [executable, proxy] = await Promise.all([findCodex(), NetUtils.resolveProxy('https://chatgpt.com/')]);
 	const proxyUrl = proxy && proxy.source !== 'env' ? `http://${proxy.host}:${proxy.port}` : undefined;
 	return { executable, proxyUrl };
+}
+
+let workBuddyLogin: { controller: AbortController; result: Promise<boolean> } | undefined;
+
+export function launchWorkBuddyBrowserLogin() {
+	if (workBuddyLogin) return workBuddyLogin.result;
+	const controller = new AbortController();
+	const result = findWorkBuddy()
+		.then((cli) => authorizeWorkBuddy(cli, (url) => shell.openExternal(url), controller.signal))
+		.then(() => !controller.signal.aborted)
+		.catch((error: unknown) => {
+			if (controller.signal.aborted) return false;
+			if (error instanceof AnsweringError && error.code === 'PROVIDER_TIMEOUT') {
+				throw new AnsweringError('WORKBUDDY_BROWSER_LOGIN_FAILED');
+			}
+			throw error;
+		})
+		.finally(() => {
+			workBuddyLogin = undefined;
+		});
+	workBuddyLogin = { controller, result };
+	return result;
+}
+
+export function cancelWorkBuddyBrowserLogin() {
+	workBuddyLogin?.controller.abort();
 }
 
 export function launchProviderLogin(provider: CliProviderId) {
@@ -138,7 +182,7 @@ export async function getAnswerProvider(id: ProviderId | null) {
 	}
 	if (id === 'workbuddy') return new WorkBuddyProvider(await findWorkBuddy());
 	if (id === 'trae') return new TraeProvider(await findTrae());
-	if (id === 'openai') return openAIProvider();
+	if (isApiProvider(id)) return getApiProvider(id);
 	throw new AnsweringError('INVALID_CONFIG');
 }
 
@@ -147,7 +191,7 @@ let connecting = false;
 export async function connectAnswerProvider(config: RunConfig, apiKey = ''): Promise<AnswerConnection> {
 	if (!validRunConfig(config) || !isConnectableProvider(config.primaryProvider))
 		throw new AnsweringError('INVALID_CONFIG');
-	if (apiKey !== '' && (config.primaryProvider !== 'openai' || !validKey(apiKey)))
+	if (apiKey !== '' && (!isApiProvider(config.primaryProvider) || !validKey(apiKey)))
 		throw new AnsweringError('INVALID_CONFIG');
 	if (connecting) throw new AnsweringError('COMMAND_INVALID');
 	connecting = true;
@@ -167,18 +211,28 @@ export async function connectAnswerProvider(config: RunConfig, apiKey = ''): Pro
 			const cli = await findWorkBuddy();
 			models = await listWorkBuddyModels(cli);
 			provider = new WorkBuddyProvider(cli);
-		} else if (id === 'openai') {
-			const openai = await openAIProvider(apiKey || undefined);
-			const ids: string[] = await openai.listModels(signal).catch((error: unknown) => {
-				if (config.modelId && error instanceof AnsweringError && error.code === 'PROVIDER_ACCESS_DENIED') return [];
+		} else if (isApiProvider(id)) {
+			const api = await getApiProvider(id, apiKey || undefined);
+			const ids: string[] = await api.listModels(signal).catch((error: unknown) => {
+				if (
+					id === 'openai' &&
+					config.modelId &&
+					error instanceof AnsweringError &&
+					error.code === 'PROVIDER_ACCESS_DENIED'
+				)
+					return [];
 				throw error;
 			});
-			models = OPENAI_ANSWER_MODELS.filter((model) => ids.includes(model)).map((model) => ({
-				id: model,
-				name: model,
-				efforts: [...reasoningEffortsForModel(model)]
-			}));
-			provider = openai;
+			const choices: readonly string[] = id === 'deepseek' ? DEEPSEEK_ANSWER_MODELS : OPENAI_ANSWER_MODELS;
+			const effortsFor = id === 'deepseek' ? deepSeekEffortsForModel : reasoningEffortsForModel;
+			models = choices
+				.filter((model) => ids.includes(model))
+				.map((model) => ({
+					id: model,
+					name: model,
+					efforts: [...effortsFor(model)]
+				}));
+			provider = api;
 		} else {
 			models = [{ id: TRAE_DEFAULT_MODEL, name: 'TRAE 默认模型', efforts: [] }];
 			provider = await getAnswerProvider(id);
@@ -219,7 +273,7 @@ export async function connectAnswerProvider(config: RunConfig, apiKey = ''): Pro
 				await probe(reviewer, config.reviewerReasoningEffort);
 			}
 		}
-		if (apiKey) await setAnswerKey(apiKey);
+		if (apiKey && isApiProvider(id)) await setAnswerKey(apiKey, id);
 		const lastConnection = { config: next, models };
 		StoreData.set('answering', { config: next, lastConnection });
 		return { ...lastConnection, codex };

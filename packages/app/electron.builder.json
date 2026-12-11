@@ -3,7 +3,7 @@
 	"appId": "org.ocsdesktop.community",
 	"extraMetadata": {
 		"name": "ocs-desktop-community",
-		"description": "OCS Desktop 社区版，支持使用自己的智能体。"
+		"description": "OCS AGENT，支持使用自己的智能体。"
 	},
 	"productName": "OCS Desktop Community",
 	"directories": {
@@ -27,9 +27,7 @@
 		"!**/*.map",
 		"!node_modules/xlsx/dist/{shim.min,xlsx.core.min,xlsx.extendscript,xlsx.full.min,xlsx,xlsx.min,xlsx.mini.min}.js"
 	],
-	"asarUnpack": [
-		"out/main/script.js"
-	],
+	"asarUnpack": ["out/main/script.js"],
 	"beforePack": "./scripts/before-pack.js",
 	"electronFuses": {
 		"enableEmbeddedAsarIntegrityValidation": true,

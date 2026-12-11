@@ -1,14 +1,30 @@
-# OCS Desktop Community
+# OCS AGENT
 
-基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tree/a112afc7a0a0f8a9a5040e38366e1b548f5392e9) 的社区分支，增加了超星练习的 Agent 答题。四种连接均由使用者自己的账号或 API Key 完成；本仓库与发布包不包含任何作者的账号、API Key、Cookie 或超星登录态。请在课程允许使用 AI 的练习中使用。
+OCS AGENT 是基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tree/a112afc7a0a0f8a9a5040e38366e1b548f5392e9) 的社区分支，增加了超星练习的 Agent 答题。连接由使用者自己的账号或 API Key 完成。本仓库与发布包不包含任何作者的账号、API Key、Cookie 或超星登录态。请在课程允许使用 AI 的练习中使用。
 
-本项目为社区维护的非官方分支，与 OpenAI、腾讯、TRAE、超星无隶属关系。
+本项目为社区维护的非官方分支，与 OpenAI、DeepSeek、腾讯、TRAE、超星无隶属关系。
+
+> OCS AGENT 是项目名称；安装包、可执行文件和应用数据目录仍沿用 `OCS Desktop Community`，以兼容已有用户数据。
+
+[OCS AGENT 更新日志](CHANGELOG.community.md) · [OCS Desktop 原版更新日志](CHANGELOG.md)
+
+## 最近更新
+
+- 2026-12-11：新增 DeepSeek API；WorkBuddy CLI 一键安装与国内站授权；修复多空填空、DPI 缩放和 CLI 检测。详见 [更新日志](CHANGELOG.community.md)。
+
+## 功能
+
+- Agent 答题：Codex、WorkBuddy、TRAE、OpenAI API、DeepSeek API
+- 题型：单选、多选、判断、填空、主观、连线、阅读理解、听力
+- 流程：识别、作答、复核、逐题审核、回填、自动/人工提交、下一任务点导航
+- 专用浏览器与超星登录态隔离；听力题本机转写
+- 用量统计与脱敏诊断导出
 
 ## 安装 Windows 版
 
-1. 在 GitHub Releases 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
+1. 在 GitHub Releases 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS AGENT 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
 2. 安装包自带 Electron、ScriptCat 扩展、听力转写用的 Python 及 `small.en` 模型。安装程序会检查原生运行库，必要时从 Microsoft 获取 Visual C++ 运行库，Windows 可能要求确认安装。用户无需另装 Node.js、pnpm、Python 或 uv。
-3. 在专用浏览器登录自己的超星账号。如果需要 Agent 答题，按下文连接自己的智能体。选择 OpenAI API 时只需自己的 API Key。其余三种连接由各服务商的官方 CLI 登录。
+3. 在专用浏览器登录自己的超星账号。如果需要 Agent 答题，按下文连接自己的智能体。OpenAI 和 DeepSeek 使用各自的 API Key，Codex、WorkBuddy 和 TRAE 使用各服务商的官方 CLI 登录。
 
 `-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。当前安装程序未签名，Windows 可能显示 SmartScreen 提示。
 
@@ -16,21 +32,22 @@
 
 在浏览器分身中打开 **Agent 答题 → 答题智能体和复核设置**，选择智能体，并点击 **一键连接**。
 
-| 智能体 | 首次准备 |
-| --- | --- |
-| WorkBuddy | 安装 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/installation)。在 PowerShell 中选择登录方式并完成授权，再按 `Ctrl+D` 退出 WorkBuddy CLI，OCS 会自动测试连接。 |
-| TRAE | 需要 [TRAE 中国版企业旗舰版账号](https://docs.trae.cn/cli_about-trae-code-cli-2)，并单独安装 [TRAE CLI 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2)。 |
-| Codex | 安装 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) 或使用支持 App Server 的本机 Codex。按登录窗口提示用 ChatGPT 账号授权。 |
-| OpenAI API | 创建 [OpenAI API Key](https://platform.openai.com/api-keys)，在设置中输入。API 使用按 API 项目计费。 |
+| 智能体       | 首次准备                                                                                                                                                                                                                                                                                                                                                   |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WorkBuddy    | Windows x64 上，选择 WorkBuddy 时若已装桌面客户端但缺少 CLI，OCS AGENT 会询问是否一键安装。也可单独安装 [WorkBuddy Code CLI](https://www.codebuddy.cn/docs/cli/installation)（`codebuddy` 命令）。首次连接时，OCS AGENT 会打开腾讯国内站授权页，授权完成后自动验证连接。国际站和企业域名用户可在 Windows 上选择 **使用终端登录**，也可以复制终端登录命令。 |
+| TRAE         | 需要 [TRAE 中国版企业旗舰版账号](https://docs.trae.cn/cli_about-trae-code-cli-2)，并单独安装 [TRAE CLI 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2)。                                                                                                                                                                                        |
+| Codex        | 安装 [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) 或使用支持 App Server 的本机 Codex。按登录窗口提示用 ChatGPT 账号授权。                                                                                                                                                                                                                         |
+| OpenAI API   | 创建 [OpenAI API Key](https://platform.openai.com/api-keys)，在设置中输入。API 使用按 API 项目计费。                                                                                                                                                                                                                                                       |
+| DeepSeek API | 创建 [DeepSeek API Key](https://platform.deepseek.com/api_keys)，在设置中输入。API 按账户计费。含题图的练习使用 `deepseek-flash`，`deepseek-v4-pro` 支持文字输入。                                                                                                                                                                                         |
 
-在 Windows 上，选中 Codex、WorkBuddy 或 TRAE 后点击 **一键连接**，OCS 会在需要登录时打开 PowerShell 并启动对应的登录流程。也可以复制终端登录命令手动执行。一键连接会发一道内置测试题，并在答案通过校验后保存当前智能体和模型。测试可能消耗账号用量。正式答题需单独同意发送题面数据。OpenAI API Key 由系统凭证存储支持的加密机制保护。WorkBuddy 和 TRAE 使用同一登录账号下独立于日常工作环境的 CLI 配置目录。
+在 Windows 上，Codex 和 TRAE 的 **一键连接** 会在需要登录时打开 PowerShell。也可以复制终端登录命令手动执行。一键连接会发一道内置测试题，并在答案通过校验后保存当前智能体和模型。测试可能消耗账号用量。正式答题需单独同意发送题面数据。OpenAI 和 DeepSeek 的 API Key 分别使用系统凭证存储支持的加密机制保护。WorkBuddy 和 TRAE 使用同一登录账号下独立于日常工作环境的 CLI 配置目录。
 
-社区版使用独立的应用数据目录 `OCS Desktop Community` 和本地回环端口 `15329`。发布包通过本仓库的 Releases 页面分发；社区版默认不启用自动更新，请按需下载新版。完整操作和构建说明见 [Agent 答题](docs/answering-v2.1.md)。项目保留上游与第三方许可，见 [LICENSE](LICENSE) 及 [第三方声明](packages/app/LICENSES)。
+OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧名称以兼容已有数据）和本地回环端口 `15329`。发布包通过本仓库的 Releases 页面分发；默认不启用自动更新，请按需下载新版。完整操作和构建说明见 [Agent 答题](docs/answering-v2.1.md)。项目保留上游与第三方许可，见 [LICENSE](LICENSE) 及 [第三方声明](packages/app/LICENSES)。
 
 ## 隐私与数据
 
 - 源码与发布包不包含作者的账号、API Key、Cookie、超星登录态或本机路径。
-- 所有使用者均使用自己的超星账号和 Agent 账号；OpenAI API Key 仅保存在使用者本机，并由系统凭证加密机制保护。
+- 所有使用者均使用自己的超星账号和 Agent 账号。OpenAI 和 DeepSeek 的 API Key 仅加密保存在使用者本机。
 - 超星登录态保存在本机的专用浏览器 profile。Windows 下为 `%APPDATA%\OCS Desktop Community\answering\profiles`；macOS/Linux 为 Electron 对应的 userData 目录。
 - Codex、WorkBuddy、TRAE 使用使用者本机的官方 CLI 登录目录，不在本项目仓库或发布包内。
 - 清理本机数据：退出软件后删除应用数据目录即可。Windows 下如想保留内置浏览器，可只保留 `%APPDATA%\OCS Desktop Community\bin\chrome`。
@@ -49,7 +66,7 @@
 后续 Release 会附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation。当前版本可计算 SHA256，并与 Release 页面的 `SHA256SUMS.txt` 对照：
 
 ```powershell
-Get-FileHash .\ocs-desktop-community-3.11.1-community.5-win-x64.exe -Algorithm SHA256
+Get-FileHash .\ocs-desktop-community-<version>-win-x64.exe -Algorithm SHA256
 ```
 
 带 attestation 的版本可以用 GitHub CLI 验证：

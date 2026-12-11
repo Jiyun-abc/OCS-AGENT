@@ -1,9 +1,9 @@
-# OCS Desktop Community 修改清单与交接文档
+# OCS AGENT 修改清单与交接文档
 
 > 本文档面向后续维护者，覆盖本社区版相对上游 OCS Desktop 3.11.1 的全部改动，以及本次审查、隐私加固和公开发布整理的内容。
 >
 > - 上游基线：`ocsjs/ocs-desktop` 3.11.1，提交 `a112afc7a0a0f8a9a5040e38366e1b548f5392e9`
-> - 社区版版本：`3.11.1-community.5`
+> - 社区版版本：`3.11.1-community.6`
 > - 原交接快照（`6747553`）相对上游：77 个文件（40 新增 / 31 修改 / 6 删除），+13,970 / -827 行。统计包含本交接文档，忽略行尾格式差异。
 > - 社区版使用独立的 Git 历史。安装包、构建缓存和用户运行数据存放在 Git 跟踪范围之外。
 
@@ -11,19 +11,19 @@
 
 ## 1. 交付物与运行数据
 
-| 项目 | 位置 |
-| --- | --- |
-| 源码 | 当前仓库根目录 |
-| 主进程 | `packages/app` |
-| 渲染层 | `packages/web` |
-| 共享契约 | `packages/common` |
-| 答题功能文档 | `docs/answering-v2.1.md` |
-| 构建产物 | `releases/`（已被 `.gitignore` 忽略） |
-| Windows 运行数据 | `%APPDATA%\OCS Desktop Community` |
-| 内置 Chrome | `%APPDATA%\OCS Desktop Community\bin\chrome` |
-| 超星专用登录态 | `%APPDATA%\OCS Desktop Community\answering\profiles` |
-| OpenAI Key | `%APPDATA%\OCS Desktop Community\answering\openai.key`（safeStorage 加密） |
-| 答题日志 | 应用日志目录下的 `answering` 相关日志 |
+| 项目             | 位置                                                                       |
+| ---------------- | -------------------------------------------------------------------------- |
+| 源码             | 当前仓库根目录                                                             |
+| 主进程           | `packages/app`                                                             |
+| 渲染层           | `packages/web`                                                             |
+| 共享契约         | `packages/common`                                                          |
+| 答题功能文档     | `docs/answering-v2.1.md`                                                   |
+| 构建产物         | `releases/`（已被 `.gitignore` 忽略）                                      |
+| Windows 运行数据 | `%APPDATA%\OCS Desktop Community`                                          |
+| 内置 Chrome      | `%APPDATA%\OCS Desktop Community\bin\chrome`                               |
+| 超星专用登录态   | `%APPDATA%\OCS Desktop Community\answering\profiles`                       |
+| OpenAI Key       | `%APPDATA%\OCS Desktop Community\answering\openai.key`（safeStorage 加密） |
+| 答题日志         | 应用日志目录下的 `answering` 相关日志                                      |
 
 ---
 
@@ -43,29 +43,29 @@
 
 ### 3.1 主进程答题模块 `packages/app/src/answering/`
 
-| 文件 | 职责 |
-| --- | --- |
-| `controller.ts` | 运行状态机与生命周期；页面探测、题目分发、并发控制、复核/人工审核、提交/回执、导航、暂停/恢复/停止、用量统计、诊断导出。 |
+| 文件              | 职责                                                                                                                                        |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `controller.ts`   | 运行状态机与生命周期；页面探测、题目分发、并发控制、复核/人工审核、提交/回执、导航、暂停/恢复/停止、用量统计、诊断导出。                    |
 | `browser-host.ts` | 答题专用浏览器的 `utilityProcess` 管理；独立 profile；标签页列举；题目提取、回填、提交校验、下一页、音频读取；删除时的 profile 清理与重试。 |
-| `settings.ts` | 答题配置默认值与校验；OpenAI Key 的 safeStorage 加密存储；Provider 连接测试；CLI 登录窗口调度；已保存连接恢复。 |
-| `codex.ts` | 官方 Codex App Server JSON-RPC；模型目录与额度读取；代理；最小环境变量白名单。 |
-| `workbuddy.ts` | WorkBuddy Code CLI 的 ACP 调用；模型目录/积分解析；登录与额度错误识别；独立 `CODEBUDDY_CONFIG_DIR`。 |
-| `trae.ts` | TRAE CLI 2.0 调用；CLI 路径探测；登录状态检查；JSON Schema 输出；题图输入；独立 `TRAE_HOME`。 |
-| `openai.ts` | OpenAI Responses API；结构化 JSON Schema；题图输入；HTTP/业务错误映射；Token/用量统计。 |
-| `login-window.ts` | Windows PowerShell 交互式登录窗口；登录命令与参数经环境变量传递；10 分钟超时释放 busy。 |
-| `listening.ts` | 本机 faster-whisper 转写；音频只经标准输入，不落盘；时长/大小/文本长度校验。 |
-| `errors.ts` | `AnsweringError`、Provider 失败信息与模型用量类型。 |
+| `settings.ts`     | 答题配置默认值与校验；OpenAI Key 的 safeStorage 加密存储；Provider 连接测试；CLI 登录窗口调度；已保存连接恢复。                             |
+| `codex.ts`        | 官方 Codex App Server JSON-RPC；模型目录与额度读取；代理；最小环境变量白名单。                                                              |
+| `workbuddy.ts`    | WorkBuddy Code CLI 的 ACP 调用；模型目录/积分解析；登录与额度错误识别；独立 `CODEBUDDY_CONFIG_DIR`。                                        |
+| `trae.ts`         | TRAE CLI 2.0 调用；CLI 路径探测；登录状态检查；JSON Schema 输出；题图输入；独立 `TRAE_HOME`。                                               |
+| `openai.ts`       | OpenAI Responses API；结构化 JSON Schema；题图输入；HTTP/业务错误映射；Token/用量统计。                                                     |
+| `login-window.ts` | Windows PowerShell 交互式登录窗口；登录命令与参数经环境变量传递；10 分钟超时释放 busy。                                                     |
+| `listening.ts`    | 本机 faster-whisper 转写；音频只经标准输入，不落盘；时长/大小/文本长度校验。                                                                |
+| `errors.ts`       | `AnsweringError`、Provider 失败信息与模型用量类型。                                                                                         |
 
 ### 3.2 答题 Worker `packages/app/src/worker/answering/`
 
-| 文件 | 职责 |
-| --- | --- |
-| `entry.ts` | 通过 `--ocs-answering-worker` 参数分流答题 Worker，不影响原有脚本 Worker。 |
-| `chaoxing.ts` | 超星适配核心：域名/路径判定、iframe 遍历、任务点与章节测验识别、题干/选项/题图/听力提取、答案回填与回读、提交按钮/确认弹窗/回执、下一页导航、提交历史。 |
-| `capture.ts` | 在后台 Chromium 中渲染题目片段，处理自定义字体、题图、视口外截图，避免污染课程页滚动位置。 |
-| `home.ts` | 专用浏览器的快捷导航页；在线导航不可用时回退到本地离线页。 |
-| `listening.ts` | 识别听力播放器、解析音频地址、读取音频并限制大小/跨域。 |
-| `submission-history.ts` | 提交状态的持久化状态机：`pending` / `confirmed` / 未点击释放，防止重复点击与重启后重复提交。 |
+| 文件                    | 职责                                                                                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entry.ts`              | 通过 `--ocs-answering-worker` 参数分流答题 Worker，不影响原有脚本 Worker。                                                                              |
+| `chaoxing.ts`           | 超星适配核心：域名/路径判定、iframe 遍历、任务点与章节测验识别、题干/选项/题图/听力提取、答案回填与回读、提交按钮/确认弹窗/回执、下一页导航、提交历史。 |
+| `capture.ts`            | 在后台 Chromium 中渲染题目片段，处理自定义字体、题图、视口外截图，避免污染课程页滚动位置。                                                              |
+| `home.ts`               | 专用浏览器的快捷导航页；在线导航不可用时回退到本地离线页。                                                                                              |
+| `listening.ts`          | 识别听力播放器、解析音频地址、读取音频并限制大小/跨域。                                                                                                 |
+| `submission-history.ts` | 提交状态的持久化状态机：`pending` / `confirmed` / 未点击释放，防止重复点击与重启后重复提交。                                                            |
 
 ### 3.3 共享契约 `packages/common/src/answering.ts`
 
@@ -76,46 +76,46 @@
 
 ### 3.4 渲染层 `packages/web`
 
-| 文件 | 职责 |
-| --- | --- |
+| 文件                                     | 职责                                                                                                                                                            |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `components/browsers/AnsweringPanel.vue` | 答题面板：专用浏览器、标签页、Provider 选择与一键连接、模型/思考强度、并发、复核、人工审核、授权勾选、开始/暂停/恢复/停止、用量、人工审核与冲突处理、诊断导出。 |
-| `components/AgentAnsweringGuide.vue` | 5 步内置教程弹窗，使用 5 张界面截图。 |
-| `assets/img/agent-guide/*.png` | 教程截图，仅包含软件界面，不含账号、头像、学校或课程信息。 |
-| `App.vue` | 欢迎页“Agent 答题教程”入口；挂载教程弹窗；为浏览器面板增加 `:key`，切换分身时重置面板状态。 |
-| `components/Title.vue` | 帮助菜单增加“Agent 答题教程”。 |
-| `components/BeginnerGuide.vue` | 新手引导增加教程入口。 |
-| `components/browsers/BrowserPanel.vue` | 在浏览器分身面板挂载 Agent 答题；修正截图推流停止条件与画质/帧率切换。 |
+| `components/AgentAnsweringGuide.vue`     | 5 步内置教程弹窗，使用 5 张界面截图。                                                                                                                           |
+| `assets/img/agent-guide/*.png`           | 教程截图，仅包含软件界面，不含账号、头像、学校或课程信息。                                                                                                      |
+| `App.vue`                                | 欢迎页“Agent 答题教程”入口；挂载教程弹窗；为浏览器面板增加 `:key`，切换分身时重置面板状态。                                                                     |
+| `components/Title.vue`                   | 帮助菜单增加“Agent 答题教程”。                                                                                                                                  |
+| `components/BeginnerGuide.vue`           | 新手引导增加教程入口。                                                                                                                                          |
+| `components/browsers/BrowserPanel.vue`   | 在浏览器分身面板挂载 Agent 答题；修正截图推流停止条件与画质/帧率切换。                                                                                          |
 
 ### 3.5 应用壳、IPC 与社区化
 
-| 文件 | 改动 |
-| --- | --- |
-| `packages/app/src/app-identity.ts` | 新增。启动最早期设置应用名为 `OCS Desktop Community`，隔离 `userData` 目录。 |
-| `packages/app/index.ts` | 首行导入 `app-identity`；AUMID 改为 `org.ocsdesktop.community`。 |
-| `packages/app/src/ipc/methods.ts` | 新增 23 个答题 IPC 方法；全量保存配置时保留主进程维护的答题配置。 |
-| `packages/app/src/worker/entry.ts` | 双 Worker 入口：原脚本 Worker + 答题 Worker。 |
-| `packages/app/src/store.ts` | 默认端口改用 `DEFAULT_SERVER_PORT`。 |
-| `packages/common/src/constants.ts` | 社区版回环端口改为 `15329`。 |
-| `packages/common/src/types.ts` | `AppStore.answering`、`answering-run` 事件、答题类型导出。 |
-| `packages/common/src/types/remote-methods.generated.ts` | 生成契约同步答题 IPC 与更新检查返回类型。 |
-| `packages/app/electron.builder.json` | appId/productName/产物名改为社区版；`publish: null` 关闭内置自动更新源。 |
-| `packages/app/package.json`、`package.json` | 版本改为 `3.11.1-community.5`；Linux desktopName 改为社区版。 |
-| `packages/app/src/tasks/appimage.desktop.ts` | Linux AppImage 桌面条目、图标、StartupWMClass 改为社区版。 |
-| `packages/app/src/tasks/updater.ts` | 无 `app-update.yml` 的构建跳过自动更新，避免社区包被上游更新覆盖。 |
+| 文件                                                    | 改动                                                                         |
+| ------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `packages/app/src/app-identity.ts`                      | 新增。启动最早期设置应用名为 `OCS Desktop Community`，隔离 `userData` 目录。 |
+| `packages/app/index.ts`                                 | 首行导入 `app-identity`；AUMID 改为 `org.ocsdesktop.community`。             |
+| `packages/app/src/ipc/methods.ts`                       | 新增 23 个答题 IPC 方法；全量保存配置时保留主进程维护的答题配置。            |
+| `packages/app/src/worker/entry.ts`                      | 双 Worker 入口：原脚本 Worker + 答题 Worker。                                |
+| `packages/app/src/store.ts`                             | 默认端口改用 `DEFAULT_SERVER_PORT`。                                         |
+| `packages/common/src/constants.ts`                      | 社区版回环端口改为 `15329`。                                                 |
+| `packages/common/src/types.ts`                          | `AppStore.answering`、`answering-run` 事件、答题类型导出。                   |
+| `packages/common/src/types/remote-methods.generated.ts` | 生成契约同步答题 IPC 与更新检查返回类型。                                    |
+| `packages/app/electron.builder.json`                    | appId/productName/产物名改为社区版；`publish: null` 关闭内置自动更新源。     |
+| `packages/app/package.json`、`package.json`             | 版本改为 `3.11.1-community.5`；Linux desktopName 改为社区版。                |
+| `packages/app/src/tasks/appimage.desktop.ts`            | Linux AppImage 桌面条目、图标、StartupWMClass 改为社区版。                   |
+| `packages/app/src/tasks/updater.ts`                     | 无 `app-update.yml` 的构建跳过自动更新，避免社区包被上游更新覆盖。           |
 
 ### 3.6 Web 通用修复
 
-| 文件 | 改动 |
-| --- | --- |
-| `fs/entity.ts` | 新增实体删除互斥集合 `removingEntities`，防止重复删除/移动。 |
-| `fs/browser.ts` | 浏览器删除改为互斥执行；删除前清理答题专用浏览器与 profile，失败时保留实体并提示。 |
-| `fs/folder.ts` | 文件夹递归删除改为异步、互斥、可中止；修正 `moveChildToIndex` 的索引偏移；新增复制粘贴目标校验。 |
-| `components/browsers/FileMultipleOperators.vue` | 多选/搜索态统一使用可见列表；复制/剪切/粘贴改为显式剪贴板；粘贴异常恢复；批量操作异常收口；卸载时移除 resize 监听。 |
-| `composables/useEntityDrag.ts` | 多实体拖拽按“上一个实体之后”插入，修正批量拖拽顺序。 |
-| `components/browsers/BrowserPanel.vue` | 只有实际开启过面板推流才停止，避免简洁模式/关闭预览时误停卡片推流；画质/帧率切换重新下发参数。 |
-| `pages/bookmarks.vue` | 新增 `answering=1` 专用导航模式；优先显示超星入口；图标与 API 使用当前 origin，端口回退 15329；修复本地图标函数。 |
-| `store/index.ts` | 新增会话级 `agentAnsweringGuide` 标记，跨组件打开教程。 |
-| `CommonSelector.vue`、`OCSConfigs.vue`、`SettingPanel.vue`、`AutomationScriptTable.vue`、`DeveloperSettingPanel.vue` | 补充 Vue 模板事件/ref 参数类型，保证 `vue-tsc` 类型检查通过。 |
+| 文件                                                                                                                 | 改动                                                                                                                |
+| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `fs/entity.ts`                                                                                                       | 新增实体删除互斥集合 `removingEntities`，防止重复删除/移动。                                                        |
+| `fs/browser.ts`                                                                                                      | 浏览器删除改为互斥执行；删除前清理答题专用浏览器与 profile，失败时保留实体并提示。                                  |
+| `fs/folder.ts`                                                                                                       | 文件夹递归删除改为异步、互斥、可中止；修正 `moveChildToIndex` 的索引偏移；新增复制粘贴目标校验。                    |
+| `components/browsers/FileMultipleOperators.vue`                                                                      | 多选/搜索态统一使用可见列表；复制/剪切/粘贴改为显式剪贴板；粘贴异常恢复；批量操作异常收口；卸载时移除 resize 监听。 |
+| `composables/useEntityDrag.ts`                                                                                       | 多实体拖拽按“上一个实体之后”插入，修正批量拖拽顺序。                                                                |
+| `components/browsers/BrowserPanel.vue`                                                                               | 只有实际开启过面板推流才停止，避免简洁模式/关闭预览时误停卡片推流；画质/帧率切换重新下发参数。                      |
+| `pages/bookmarks.vue`                                                                                                | 新增 `answering=1` 专用导航模式；优先显示超星入口；图标与 API 使用当前 origin，端口回退 15329；修复本地图标函数。   |
+| `store/index.ts`                                                                                                     | 新增会话级 `agentAnsweringGuide` 标记，跨组件打开教程。                                                             |
+| `CommonSelector.vue`、`OCSConfigs.vue`、`SettingPanel.vue`、`AutomationScriptTable.vue`、`DeveloperSettingPanel.vue` | 补充 Vue 模板事件/ref 参数类型，保证 `vue-tsc` 类型检查通过。                                                       |
 
 ---
 
@@ -228,15 +228,15 @@
 
 ### 5.2 数据隔离
 
-| 数据 | 位置 | 保护方式 |
-| --- | --- | --- |
-| OpenAI API Key | `answering/openai.key` | Electron safeStorage（Windows DPAPI 等）加密；界面只读取 `hasKey` |
-| 超星登录态 | `answering/profiles/<sha256(browserUid)>` | 独立 Chromium profile；删除浏览器时清理并重试 |
-| Codex 登录 | 用户主目录 `~/.codex` | 官方 Codex CLI 管理 |
-| WorkBuddy 登录 | `~/.ocs-workbuddy-code` | OCS 专用 CLI 配置目录 |
-| TRAE 登录 | `~/.ocs-trae-code` | OCS 专用 CLI 配置目录 |
-| 诊断导出 | 用户选择的文件 | 只含状态、汇总、用量、错误码/ProviderFailure，不含题干、答案、Key |
-| 事件日志 | 应用日志目录 | 只记录状态、汇总、Token/积分、原因、错误码 |
+| 数据           | 位置                                      | 保护方式                                                          |
+| -------------- | ----------------------------------------- | ----------------------------------------------------------------- |
+| OpenAI API Key | `answering/openai.key`                    | Electron safeStorage（Windows DPAPI 等）加密；界面只读取 `hasKey` |
+| 超星登录态     | `answering/profiles/<sha256(browserUid)>` | 独立 Chromium profile；删除浏览器时清理并重试                     |
+| Codex 登录     | 用户主目录 `~/.codex`                     | 官方 Codex CLI 管理                                               |
+| WorkBuddy 登录 | `~/.ocs-workbuddy-code`                   | OCS 专用 CLI 配置目录                                             |
+| TRAE 登录      | `~/.ocs-trae-code`                        | OCS 专用 CLI 配置目录                                             |
+| 诊断导出       | 用户选择的文件                            | 只含状态、汇总、用量、错误码/ProviderFailure，不含题干、答案、Key |
+| 事件日志       | 应用日志目录                              | 只记录状态、汇总、Token/积分、原因、错误码                        |
 
 ### 5.3 清理本机数据
 
@@ -268,17 +268,17 @@ macOS/Linux：删除 Electron 对应的 `OCS Desktop Community` userData 目录�
 
 ### 6.1 原交接记录
 
-| 项目 | 结果 |
-| --- | --- |
-| `pnpm --filter @ocs-desktop/common build` | 通过 |
-| `pnpm typecheck` | 通过（common / app / web） |
-| `pnpm lint` | 通过（Prettier + ESLint） |
-| `pnpm test`（干净目录，无扩展 zip） | Common 15 通过；App 137 通过 / 68 跳过 |
-| `pnpm test`（完整环境，含扩展 zip / 本机 Chromium） | App 142 通过 / 63 跳过 |
-| Edge 平台样本 | 79/79 通过（最终隐私修复前执行；隐私修复不改变页面适配逻辑） |
-| `electron-vite build` | 通过 |
-| `electron-builder` Windows 打包 | 通过，生成 NSIS exe 与 zip |
-| 安装包/asar 隐私扫描 | 未发现用户名、本机路径、Key |
+| 项目                                                | 结果                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------ |
+| `pnpm --filter @ocs-desktop/common build`           | 通过                                                         |
+| `pnpm typecheck`                                    | 通过（common / app / web）                                   |
+| `pnpm lint`                                         | 通过（Prettier + ESLint）                                    |
+| `pnpm test`（干净目录，无扩展 zip）                 | Common 15 通过；App 137 通过 / 68 跳过                       |
+| `pnpm test`（完整环境，含扩展 zip / 本机 Chromium） | App 142 通过 / 63 跳过                                       |
+| Edge 平台样本                                       | 79/79 通过（最终隐私修复前执行；隐私修复不改变页面适配逻辑） |
+| `electron-vite build`                               | 通过                                                         |
+| `electron-builder` Windows 打包                     | 通过，生成 NSIS exe 与 zip                                   |
+| 安装包/asar 隐私扫描                                | 未发现用户名、本机路径、Key                                  |
 
 ### 6.2 跳过项说明
 
@@ -354,8 +354,8 @@ git config user.email "<GitHub noreply 邮箱>"
 git commit --amend --reset-author --no-edit
 ```
 
-4. 仓库包含 `.github/workflows/release.yml`：推送 `v*` tag 或手动触发时，在 `windows-latest` 上安装 Node.js、pnpm、uv，执行 `pnpm build`，由 `win-sign.js` 根据 Secrets 决定是否签名，然后把 exe/zip 上传到 GitHub Release。
-5. 不要上传 `builder-debug.yml` 或整个 `releases/` 目录；工作流只上传 `releases/*.exe` 和 `releases/*.zip`。
+4. 仓库包含 `.github/workflows/release.yml`：推送 `v*` tag 或手动触发时，在 `windows-latest` 上安装 Node.js、pnpm、uv，执行 `pnpm build`，由 `win-sign.js` 根据 Secrets 决定是否签名，然后生成 `SHA256SUMS.txt`、创建 build provenance attestation，并把 exe/zip/校验文件上传到 GitHub Release。
+5. 不要上传 `builder-debug.yml` 或整个 `releases/` 目录；工作流只上传 `releases/*.exe`、`releases/*.zip` 和 `releases/SHA256SUMS.txt`。
 
 ### 7.6 代码签名
 
@@ -371,6 +371,8 @@ git commit --amend --reset-author --no-edit
   - 可选 `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG`
 - `.github/workflows/release.yml` 会把这些 Secrets 注入构建步骤；配置后无需改代码。
 - 仓库中不包含任何签名凭据或私钥。
+- 2026-12-09 SignPath Foundation 申请未通过，原因是项目公开知名度、社区采用和外部背书不足；当前 Release 为未签名版本。
+- 后续 Release 会附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation；当前版本可用 SHA256 校验完整性。
 - SignPath 申请文案见 [docs/signpath-application.md](docs/signpath-application.md)。
 - 代码签名策略见 [docs/code-signing-policy.md](docs/code-signing-policy.md)。
 
@@ -405,94 +407,94 @@ git commit --amend --reset-author --no-edit
 
 ### 9.1 新增功能及文档文件（39）
 
-| 文件 | 说明 |
-| --- | --- |
-| `LICENSE` | MIT 许可文本，保留上游版权。 |
-| `docs/answering-v2.1.md` | Agent 答题操作、听力环境、构建与测试说明。 |
-| `packages/app/LICENSES/ocsjs-LICENSE.txt` | 上游/参考实现许可副本。 |
-| `packages/app/src/answering/browser-host.ts` | 答题专用浏览器 worker/profile/命令桥接。 |
-| `packages/app/src/answering/codex.ts` | Codex App Server Provider。 |
-| `packages/app/src/answering/controller.ts` | 答题运行状态机与控制器。 |
-| `packages/app/src/answering/errors.ts` | 答题错误与用量类型。 |
-| `packages/app/src/answering/listening.ts` | 本机 faster-whisper 转写。 |
-| `packages/app/src/answering/login-window.ts` | CLI Provider PowerShell 登录窗口。 |
-| `packages/app/src/answering/openai.ts` | OpenAI Responses Provider。 |
-| `packages/app/src/answering/settings.ts` | 答题配置、Key 加密、Provider 连接。 |
-| `packages/app/src/answering/trae.ts` | TRAE CLI Provider。 |
-| `packages/app/src/answering/workbuddy.ts` | WorkBuddy CLI Provider。 |
-| `packages/app/src/app-identity.ts` | 社区版应用名与 userData 隔离。 |
-| `packages/app/src/worker/answering/capture.ts` | 题目片段/字体/题图后台渲染。 |
-| `packages/app/src/worker/answering/chaoxing.ts` | 超星页面识别、提取、回填、提交、导航。 |
-| `packages/app/src/worker/answering/entry.ts` | 答题 Worker 入口。 |
-| `packages/app/src/worker/answering/home.ts` | 专用浏览器导航页。 |
-| `packages/app/src/worker/answering/listening.ts` | 听力音频发现与读取。 |
-| `packages/app/src/worker/answering/submission-history.ts` | 提交状态持久化。 |
-| `packages/app/tests/answering.browser-host.test.ts` | 浏览器 worker 桥接测试。 |
-| `packages/app/tests/answering.codex.test.ts` | Codex 并发会话与环境隔离测试。 |
-| `packages/app/tests/answering.connection.test.ts` | Provider 连接/Key 保存测试。 |
-| `packages/app/tests/answering.controller.test.ts` | 控制器/并发/复核/提交/导航测试。 |
-| `packages/app/tests/answering.submission.test.ts` | 提交回执/页面中断平台测试。 |
-| `packages/app/tests/answering.test.ts` | 超星页面适配平台测试。 |
-| `packages/app/tests/answering.trae.test.ts` | TRAE Provider 测试。 |
-| `packages/app/tests/answering.workbuddy.test.ts` | WorkBuddy Provider 测试。 |
-| `packages/app/tests/answering.worker.test.ts` | 答题 Worker 协议测试。 |
-| `packages/app/tests/browser-folders.test.ts` | 文件夹删除/移动/复制测试。 |
-| `packages/app/tests/updater.test.ts` | 无更新配置时跳过更新测试。 |
-| `packages/common/src/answering.ts` | 答题协议、类型、校验、默认配置。 |
-| `packages/web/src/assets/img/agent-guide/connect-agent.png` | 教程截图：连接智能体。 |
-| `packages/web/src/assets/img/agent-guide/open-agent.png` | 教程截图：打开面板。 |
-| `packages/web/src/assets/img/agent-guide/open-exercise.png` | 教程截图：打开练习。 |
-| `packages/web/src/assets/img/agent-guide/review-and-submit.png` | 教程截图：核对与提交。 |
-| `packages/web/src/assets/img/agent-guide/start-answering.png` | 教程截图：开始答题。 |
-| `packages/web/src/components/AgentAnsweringGuide.vue` | 5 步教程弹窗。 |
-| `packages/web/src/components/browsers/AnsweringPanel.vue` | Agent 答题面板。 |
+| 文件                                                            | 说明                                       |
+| --------------------------------------------------------------- | ------------------------------------------ |
+| `LICENSE`                                                       | MIT 许可文本，保留上游版权。               |
+| `docs/answering-v2.1.md`                                        | Agent 答题操作、听力环境、构建与测试说明。 |
+| `packages/app/LICENSES/ocsjs-LICENSE.txt`                       | 上游/参考实现许可副本。                    |
+| `packages/app/src/answering/browser-host.ts`                    | 答题专用浏览器 worker/profile/命令桥接。   |
+| `packages/app/src/answering/codex.ts`                           | Codex App Server Provider。                |
+| `packages/app/src/answering/controller.ts`                      | 答题运行状态机与控制器。                   |
+| `packages/app/src/answering/errors.ts`                          | 答题错误与用量类型。                       |
+| `packages/app/src/answering/listening.ts`                       | 本机 faster-whisper 转写。                 |
+| `packages/app/src/answering/login-window.ts`                    | CLI Provider PowerShell 登录窗口。         |
+| `packages/app/src/answering/openai.ts`                          | OpenAI Responses Provider。                |
+| `packages/app/src/answering/settings.ts`                        | 答题配置、Key 加密、Provider 连接。        |
+| `packages/app/src/answering/trae.ts`                            | TRAE CLI Provider。                        |
+| `packages/app/src/answering/workbuddy.ts`                       | WorkBuddy CLI Provider。                   |
+| `packages/app/src/app-identity.ts`                              | 社区版应用名与 userData 隔离。             |
+| `packages/app/src/worker/answering/capture.ts`                  | 题目片段/字体/题图后台渲染。               |
+| `packages/app/src/worker/answering/chaoxing.ts`                 | 超星页面识别、提取、回填、提交、导航。     |
+| `packages/app/src/worker/answering/entry.ts`                    | 答题 Worker 入口。                         |
+| `packages/app/src/worker/answering/home.ts`                     | 专用浏览器导航页。                         |
+| `packages/app/src/worker/answering/listening.ts`                | 听力音频发现与读取。                       |
+| `packages/app/src/worker/answering/submission-history.ts`       | 提交状态持久化。                           |
+| `packages/app/tests/answering.browser-host.test.ts`             | 浏览器 worker 桥接测试。                   |
+| `packages/app/tests/answering.codex.test.ts`                    | Codex 并发会话与环境隔离测试。             |
+| `packages/app/tests/answering.connection.test.ts`               | Provider 连接/Key 保存测试。               |
+| `packages/app/tests/answering.controller.test.ts`               | 控制器/并发/复核/提交/导航测试。           |
+| `packages/app/tests/answering.submission.test.ts`               | 提交回执/页面中断平台测试。                |
+| `packages/app/tests/answering.test.ts`                          | 超星页面适配平台测试。                     |
+| `packages/app/tests/answering.trae.test.ts`                     | TRAE Provider 测试。                       |
+| `packages/app/tests/answering.workbuddy.test.ts`                | WorkBuddy Provider 测试。                  |
+| `packages/app/tests/answering.worker.test.ts`                   | 答题 Worker 协议测试。                     |
+| `packages/app/tests/browser-folders.test.ts`                    | 文件夹删除/移动/复制测试。                 |
+| `packages/app/tests/updater.test.ts`                            | 无更新配置时跳过更新测试。                 |
+| `packages/common/src/answering.ts`                              | 答题协议、类型、校验、默认配置。           |
+| `packages/web/src/assets/img/agent-guide/connect-agent.png`     | 教程截图：连接智能体。                     |
+| `packages/web/src/assets/img/agent-guide/open-agent.png`        | 教程截图：打开面板。                       |
+| `packages/web/src/assets/img/agent-guide/open-exercise.png`     | 教程截图：打开练习。                       |
+| `packages/web/src/assets/img/agent-guide/review-and-submit.png` | 教程截图：核对与提交。                     |
+| `packages/web/src/assets/img/agent-guide/start-answering.png`   | 教程截图：开始答题。                       |
+| `packages/web/src/components/AgentAnsweringGuide.vue`           | 5 步教程弹窗。                             |
+| `packages/web/src/components/browsers/AnsweringPanel.vue`       | Agent 答题面板。                           |
 
 ### 9.2 修改文件（31）
 
-| 文件 | 说明 |
-| --- | --- |
-| `.gitignore` | 增加 `.env.*`、`*.pem`、`*.pfx`、`*.key` 等敏感文件忽略。 |
-| `README.md` | 社区版介绍、Provider 连接说明、隐私与数据、构建命令。 |
-| `docs/development.md` | 端口 15329、自动更新关闭、本地服务器说明。 |
-| `package.json` | 版本 `3.11.1-community.5`。 |
-| `packages/app/package.json` | 版本与 Linux desktopName。 |
-| `packages/app/electron.builder.json` | 社区版 appId/productName/产物名；`publish: null`。 |
-| `packages/app/index.ts` | 导入 `app-identity`；AUMID 社区化。 |
-| `packages/app/src/ipc/methods.ts` | 新增答题 IPC；保存配置时保留答题配置。 |
-| `packages/app/src/store.ts` | 默认端口使用共享常量。 |
-| `packages/app/src/tasks/appimage.desktop.ts` | Linux 桌面条目社区化。 |
-| `packages/app/src/tasks/updater.ts` | 无 `app-update.yml` 时跳过自动更新。 |
-| `packages/app/src/worker/entry.ts` | 双 Worker 入口分流。 |
-| `packages/common/src/constants.ts` | 社区版端口 15329。 |
-| `packages/common/src/types.ts` | AppStore 答题配置、答题事件、类型导出。 |
-| `packages/common/src/types/remote-methods.generated.ts` | 契约生成产物同步答题方法。 |
-| `packages/web/src/App.vue` | 教程入口、教程挂载、BrowserPanel key。 |
-| `packages/web/src/components/BeginnerGuide.vue` | 新手引导教程入口。 |
-| `packages/web/src/components/CommonSelector.vue` | 分页事件参数类型。 |
-| `packages/web/src/components/OCSConfigs.vue` | ref 回调参数类型。 |
-| `packages/web/src/components/SettingPanel.vue` | 开关事件参数类型。 |
-| `packages/web/src/components/Title.vue` | 帮助菜单教程入口。 |
-| `packages/web/src/components/automation-scripts/AutomationScriptTable.vue` | 分页/选择事件参数类型。 |
-| `packages/web/src/components/browsers/BrowserPanel.vue` | 挂载答题面板；修正推流停止/参数更新。 |
-| `packages/web/src/components/browsers/FileMultipleOperators.vue` | 搜索态多选、复制剪切粘贴、批量操作异常处理。 |
-| `packages/web/src/components/setting/DeveloperSettingPanel.vue` | 开关事件参数类型。 |
-| `packages/web/src/composables/useEntityDrag.ts` | 多实体拖拽顺序修复。 |
-| `packages/web/src/fs/browser.ts` | 删除互斥、答题浏览器/profile 清理。 |
-| `packages/web/src/fs/entity.ts` | 删除互斥辅助。 |
-| `packages/web/src/fs/folder.ts` | 递归删除、索引修正、复制/移动保护。 |
-| `packages/web/src/pages/bookmarks.vue` | 专用导航模式、origin/端口、图标修复。 |
-| `packages/web/src/store/index.ts` | `agentAnsweringGuide` 会话状态。 |
+| 文件                                                                       | 说明                                                      |
+| -------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `.gitignore`                                                               | 增加 `.env.*`、`*.pem`、`*.pfx`、`*.key` 等敏感文件忽略。 |
+| `README.md`                                                                | 社区版介绍、Provider 连接说明、隐私与数据、构建命令。     |
+| `docs/development.md`                                                      | 端口 15329、自动更新关闭、本地服务器说明。                |
+| `package.json`                                                             | 版本 `3.11.1-community.5`。                               |
+| `packages/app/package.json`                                                | 版本与 Linux desktopName。                                |
+| `packages/app/electron.builder.json`                                       | 社区版 appId/productName/产物名；`publish: null`。        |
+| `packages/app/index.ts`                                                    | 导入 `app-identity`；AUMID 社区化。                       |
+| `packages/app/src/ipc/methods.ts`                                          | 新增答题 IPC；保存配置时保留答题配置。                    |
+| `packages/app/src/store.ts`                                                | 默认端口使用共享常量。                                    |
+| `packages/app/src/tasks/appimage.desktop.ts`                               | Linux 桌面条目社区化。                                    |
+| `packages/app/src/tasks/updater.ts`                                        | 无 `app-update.yml` 时跳过自动更新。                      |
+| `packages/app/src/worker/entry.ts`                                         | 双 Worker 入口分流。                                      |
+| `packages/common/src/constants.ts`                                         | 社区版端口 15329。                                        |
+| `packages/common/src/types.ts`                                             | AppStore 答题配置、答题事件、类型导出。                   |
+| `packages/common/src/types/remote-methods.generated.ts`                    | 契约生成产物同步答题方法。                                |
+| `packages/web/src/App.vue`                                                 | 教程入口、教程挂载、BrowserPanel key。                    |
+| `packages/web/src/components/BeginnerGuide.vue`                            | 新手引导教程入口。                                        |
+| `packages/web/src/components/CommonSelector.vue`                           | 分页事件参数类型。                                        |
+| `packages/web/src/components/OCSConfigs.vue`                               | ref 回调参数类型。                                        |
+| `packages/web/src/components/SettingPanel.vue`                             | 开关事件参数类型。                                        |
+| `packages/web/src/components/Title.vue`                                    | 帮助菜单教程入口。                                        |
+| `packages/web/src/components/automation-scripts/AutomationScriptTable.vue` | 分页/选择事件参数类型。                                   |
+| `packages/web/src/components/browsers/BrowserPanel.vue`                    | 挂载答题面板；修正推流停止/参数更新。                     |
+| `packages/web/src/components/browsers/FileMultipleOperators.vue`           | 搜索态多选、复制剪切粘贴、批量操作异常处理。              |
+| `packages/web/src/components/setting/DeveloperSettingPanel.vue`            | 开关事件参数类型。                                        |
+| `packages/web/src/composables/useEntityDrag.ts`                            | 多实体拖拽顺序修复。                                      |
+| `packages/web/src/fs/browser.ts`                                           | 删除互斥、答题浏览器/profile 清理。                       |
+| `packages/web/src/fs/entity.ts`                                            | 删除互斥辅助。                                            |
+| `packages/web/src/fs/folder.ts`                                            | 递归删除、索引修正、复制/移动保护。                       |
+| `packages/web/src/pages/bookmarks.vue`                                     | 专用导航模式、origin/端口、图标修复。                     |
+| `packages/web/src/store/index.ts`                                          | `agentAnsweringGuide` 会话状态。                          |
 
 ### 9.3 删除文件（6）
 
-| 文件 | 说明 |
-| --- | --- |
-| `.github/workflows/build.yml` | 上游多平台发布/COS 上传流程，社区版不使用。 |
-| `.github/workflows/publish-update.yml` | 上游自动更新发布流程，社区版关闭自动更新。 |
-| `.github/workflows/release-pr.yml` | 上游 Release Please PR 流程。 |
-| `.github/workflows/release-tag.yml` | 上游 tag 发布流程。 |
-| `.release-please-manifest.json` | 上游 Release Please 版本清单。 |
-| `release-please-config.json` | 上游 Release Please 配置。 |
+| 文件                                   | 说明                                        |
+| -------------------------------------- | ------------------------------------------- |
+| `.github/workflows/build.yml`          | 上游多平台发布/COS 上传流程，社区版不使用。 |
+| `.github/workflows/publish-update.yml` | 上游自动更新发布流程，社区版关闭自动更新。  |
+| `.github/workflows/release-pr.yml`     | 上游 Release Please PR 流程。               |
+| `.github/workflows/release-tag.yml`    | 上游 tag 发布流程。                         |
+| `.release-please-manifest.json`        | 上游 Release Please 版本清单。              |
+| `release-please-config.json`           | 上游 Release Please 配置。                  |
 
 > 保留的 `.github/workflows/ci.yml`、`security.yml`、`build-ocr.yml` 继续用于 lint/typecheck/test、依赖审计和 OCR 模块构建。
 
@@ -500,14 +502,14 @@ git commit --amend --reset-author --no-edit
 
 以下文件在原交接快照之后加入，用于把 Python、faster-whisper、PyAV 和 `small.en` 模型内置进 Windows x64 安装包，并支持 GitHub Release / SignPath：
 
-| 文件 | 说明 |
-| --- | --- |
-| `packages/app/scripts/prepare-listening.js` | 下载并 SHA256 校验 Python 3.12.10 嵌入式包与 `small.en` 模型；用 uv 安装锁定 wheels；打包前试加载模型。 |
-| `packages/app/scripts/listening-requirements.txt` | 锁定听力运行时 Python 依赖版本。 |
-| `packages/app/build/installer.nsh` | NSIS `customInstall`：调用 VC++ 运行库检查脚本。 |
-| `packages/app/build/install-listening-prerequisite.ps1` | 检查 `av`、`ctranslate2`、`onnxruntime` 是否可导入；缺失时按需安装 Microsoft VC++ x64 运行库。 |
-| `packages/app/resources/extensions/tampermonkey.manifest.json` | 应用中心使用的 Tampermonkey 下载校验清单；不包含扩展 zip。 |
-| `.github/workflows/release.yml` | Windows x64 发布流水线：安装 Node/pnpm/uv，执行 `pnpm build`，按 Secrets 决定是否 SignPath 签名，上传 exe/zip 到 Release。 |
+| 文件                                                           | 说明                                                                                                                       |
+| -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `packages/app/scripts/prepare-listening.js`                    | 下载并 SHA256 校验 Python 3.12.10 嵌入式包与 `small.en` 模型；用 uv 安装锁定 wheels；打包前试加载模型。                    |
+| `packages/app/scripts/listening-requirements.txt`              | 锁定听力运行时 Python 依赖版本。                                                                                           |
+| `packages/app/build/installer.nsh`                             | NSIS `customInstall`：调用 VC++ 运行库检查脚本。                                                                           |
+| `packages/app/build/install-listening-prerequisite.ps1`        | 检查 `av`、`ctranslate2`、`onnxruntime` 是否可导入；缺失时按需安装 Microsoft VC++ x64 运行库。                             |
+| `packages/app/resources/extensions/tampermonkey.manifest.json` | 应用中心使用的 Tampermonkey 下载校验清单；不包含扩展 zip。                                                                 |
+| `.github/workflows/release.yml`                                | Windows x64 发布流水线：安装 Node/pnpm/uv，执行 `pnpm build`，按 Secrets 决定是否 SignPath 签名，上传 exe/zip 到 Release。 |
 
 同时修改了 `before-pack.js`、`fetch-extensions.js`、`electron.builder.json`、`src/answering/listening.ts`、`AnsweringPanel.vue`、`app-identity.ts`、`.gitignore` 和相关文档。
 

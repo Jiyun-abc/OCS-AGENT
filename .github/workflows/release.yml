@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布的 tag，例如 v3.11.1-community.5'
+        description: '要发布的 tag，例如 v3.11.1-community.6'
         required: true
 
 permissions:
@@ -86,6 +86,6 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
-            --title "OCS Desktop Community $TAG" \
+            --title "OCS AGENT $TAG" \
             --notes-file RELEASE_NOTES.md
           gh release upload "$TAG" releases/*.exe releases/*.zip releases/SHA256SUMS.txt --clobber

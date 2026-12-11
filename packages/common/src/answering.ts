@@ -61,7 +61,8 @@ export function reasoningEffortsForModel(model: string): readonly ReasoningEffor
 export type ReviewVerdict = 'agree' | 'disagree' | 'uncertain';
 export type BlockedAction = 'stay' | 'skip';
 export type ProviderId = 'deepseek' | 'trae' | 'workbuddy' | 'openai' | 'codex';
-export type ConnectableProvider = Exclude<ProviderId, 'deepseek'>;
+export type ConnectableProvider = ProviderId;
+export type ApiProviderId = Extract<ProviderId, 'openai' | 'deepseek'>;
 export const CLI_LOGIN_ERRORS = {
 	codex: 'CODEX_LOGIN_REQUIRED',
 	workbuddy: 'WORKBUDDY_LOGIN_REQUIRED',
@@ -69,6 +70,8 @@ export const CLI_LOGIN_ERRORS = {
 } as const;
 export type CliProviderId = keyof typeof CLI_LOGIN_ERRORS;
 export const TRAE_DEFAULT_MODEL = 'default';
+export const DEEPSEEK_IMAGE_MODEL = 'deepseek-flash';
+export const DEEPSEEK_ANSWER_MODELS = [DEEPSEEK_IMAGE_MODEL, 'deepseek-v4-pro'] as const;
 export const OPENAI_ANSWER_MODELS = [
 	'gpt-5.4-mini',
 	'gpt-6-luna',
@@ -80,12 +83,20 @@ export const OPENAI_ANSWER_MODELS = [
 	'gpt-4.1-mini'
 ] as const;
 
+export function deepSeekEffortsForModel(model: string): readonly ReasoningEffort[] {
+	return DEEPSEEK_ANSWER_MODELS.some((id) => id === model) ? ['none', 'low', 'high', 'max'] : [];
+}
+
+export function isApiProvider(id: unknown): id is ApiProviderId {
+	return id === 'openai' || id === 'deepseek';
+}
+
 export function isCliProvider(id: unknown): id is CliProviderId {
 	return id === 'codex' || id === 'workbuddy' || id === 'trae';
 }
 
 export function isConnectableProvider(id: unknown): id is ConnectableProvider {
-	return id === 'openai' || isCliProvider(id);
+	return isApiProvider(id) || isCliProvider(id);
 }
 
 export interface CodexStatus {
@@ -149,6 +160,8 @@ export type AnswerErrorCode =
 	| 'CODEX_LIMIT_REACHED'
 	| 'CODEX_UNAVAILABLE'
 	| 'WORKBUDDY_NOT_FOUND'
+	| 'WORKBUDDY_INSTALL_FAILED'
+	| 'WORKBUDDY_BROWSER_LOGIN_FAILED'
 	| 'WORKBUDDY_LOGIN_REQUIRED'
 	| 'WORKBUDDY_CONFIG_UNSUPPORTED'
 	| 'WORKBUDDY_UNAVAILABLE'
@@ -627,6 +640,7 @@ export function validRunConfig(value: unknown): value is RunConfig {
 		if (value.primaryProvider === 'codex') return REASONING_EFFORTS;
 		if (value.primaryProvider === 'workbuddy') return WORKBUDDY_REASONING_EFFORTS;
 		if (value.primaryProvider === 'trae') return [];
+		if (value.primaryProvider === 'deepseek') return deepSeekEffortsForModel(id);
 		return reasoningEffortsForModel(id);
 	};
 	return (
@@ -635,8 +649,7 @@ export function validRunConfig(value: unknown): value is RunConfig {
 		(value.submitPolicy === 'manual' || value.submitPolicy === 'auto') &&
 		(value.onBlocked === 'stay' || value.onBlocked === 'skip') &&
 		(value.reviewMode === 'verify' || value.reviewMode === 'independent') &&
-		(value.primaryProvider === null ||
-			['deepseek', 'trae', 'workbuddy', 'openai', 'codex'].some((id) => id === value.primaryProvider)) &&
+		(value.primaryProvider === null || isConnectableProvider(value.primaryProvider)) &&
 		model(value.modelId) &&
 		model(value.reviewerModelId) &&
 		validConcurrency(codexConcurrency, MAX_CODEX_CONCURRENCY) &&

@@ -6,7 +6,7 @@
   ${If} $0 != "0"
     DetailPrint "Microsoft Visual C++ Runtime setup failed ($0)."
     IfSilent +2
-    MessageBox MB_OK|MB_ICONEXCLAMATION "Listening transcription requires the Microsoft Visual C++ x64 Redistributable. Install it from Microsoft and reopen OCS Desktop Community."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Listening transcription requires the Microsoft Visual C++ x64 Redistributable. Install it from Microsoft and reopen OCS AGENT."
   ${EndIf}
   SetOutPath "$INSTDIR"
 !macroend

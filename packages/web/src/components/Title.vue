@@ -120,6 +120,12 @@
 						>
 							<a-space size="mini"><NotepadTextIcon />更新日志</a-space>
 						</a-doption>
+						<a-doption
+							uninject-context
+							@click="showAgentChangelog"
+						>
+							<a-space size="mini"><NotepadTextIcon />Agent 答题更新日志</a-space>
+						</a-doption>
 
 						<TitleLink :url="OCS_WEBSITE + '/'">
 							<template #title>
@@ -144,6 +150,8 @@ import { h, ref } from 'vue';
 import { fetchRemoteNotify, date, about, fetchChangelogMarkdown } from '../utils';
 import { ensureUpdaterChangelogStyle } from '../utils/ipc';
 import { marked } from 'marked';
+import MarkdownIt from 'markdown-it';
+import agentChangelog from '../../../../CHANGELOG.community.md?raw';
 import { bridge } from '../utils/bridge';
 import TitleLink from './TitleLink.vue';
 import { Message, Modal, InputPassword } from '@arco-design/web-vue';
@@ -391,6 +399,33 @@ function openDevTools() {
 	devSession.enabled = true;
 
 	bridge.webContents.openDevTools();
+}
+
+function showAgentChangelog() {
+	ensureUpdaterChangelogStyle();
+	const html = new MarkdownIt({ html: false }).render(agentChangelog);
+	Modal.open({
+		title: 'Agent 答题更新日志',
+		titleAlign: 'center',
+		okText: '确定',
+		hideCancel: true,
+		width: 600,
+		content: () =>
+			h('div', {
+				class: 'update-changelog-content',
+				innerHTML: html,
+				onClick: (event: MouseEvent) => {
+					const href = (event.target as HTMLElement).closest('a[href]')?.getAttribute('href');
+					if (!href) return;
+					event.preventDefault();
+					// 相对文档链接以社区仓库为准，发布包中无需查找源码目录。
+					const url = new URL(href, 'https://github.com/Jiyun-abc/ocs-desktop-community/blob/main/');
+					if (url.protocol === 'https:' || url.protocol === 'http:') {
+						shell.openExternal(url.href).catch(() => Message.error('无法打开链接'));
+					}
+				}
+			})
+	});
 }
 
 async function showVersionLogs() {

@@ -46,6 +46,7 @@ it('原生关闭标签或窗口时，每个失效标签恰好通知主进程一�
 		serverPort: 15329
 	});
 	await vi.waitFor(() => expect(mock.send).toHaveBeenCalledWith(expect.objectContaining({ id: 'open', ok: true })));
+	expect(mock.launch).toHaveBeenCalledWith('test', expect.objectContaining({ headless: false, viewport: null }));
 	receive({ v: ANSWERING_VERSION, id: 'tabs', type: 'browser.tabs' });
 	await vi.waitFor(() => expect(mock.send).toHaveBeenCalledWith(expect.objectContaining({ id: 'tabs', ok: true })));
 	const [

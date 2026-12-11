@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-09
 
-Project: OCS Desktop Community  
+Project: OCS AGENT (formerly OCS Desktop Community)  
 Repository: <https://github.com/Jiyun-abc/ocs-desktop-community>  
 Signing service: [SignPath Foundation](https://signpath.org/) / SignPath.io
 
@@ -12,7 +12,7 @@ The SignPath Foundation application was not approved because the project does no
 
 ## Scope
 
-This policy applies to Windows x64 release artifacts published by OCS Desktop Community:
+This policy applies to Windows x64 release artifacts published by OCS AGENT:
 
 - the NSIS installer executable;
 - the application executable and other PE files inside the installer or portable ZIP.

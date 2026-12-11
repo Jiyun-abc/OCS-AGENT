@@ -43,6 +43,12 @@ export async function findWorkBuddy(): Promise<WorkBuddyCommand> {
 			if (await isFile(node)) return { executable: node, args: [script] };
 		}
 	}
+	// 从桌面启动的 OCS 可能尚未继承官方安装器更新后的 PATH。
+	const nativeDir = windows
+		? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'codebuddy', 'bin')
+		: path.join(os.homedir(), '.local', 'bin');
+	const executable = path.join(nativeDir, windows ? 'codebuddy.exe' : 'codebuddy');
+	if (await isFile(executable)) return { executable, args: [] };
 	throw new AnsweringError('WORKBUDDY_NOT_FOUND');
 }
 
@@ -81,14 +87,15 @@ function runCli(
 	flags: string[],
 	input: string | ((child: ChildProcessWithoutNullStreams, stop: () => void) => void),
 	cwd: string,
-	signal: AbortSignal
+	signal: AbortSignal,
+	timeout = 180000
 ) {
 	return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
 		const child = spawn(command.executable, [...command.args, ...flags], {
 			cwd,
 			env: workBuddyEnvironment(),
 			windowsHide: true,
-			timeout: 180000,
+			timeout,
 			signal
 		});
 		let stdout = '';
@@ -134,23 +141,108 @@ function readCliEvent(line: string) {
 	}
 }
 
+const acpFlags = [
+	'--acp',
+	'--tools=',
+	'--strict-mcp-config',
+	'--no-session-persistence',
+	'--setting-sources',
+	'project,local'
+];
+const acpInitialize = {
+	protocolVersion: 1,
+	clientCapabilities: {},
+	clientInfo: { name: 'OCS Desktop', version: '1.0.0' }
+};
+
+function sendAcp(child: ChildProcessWithoutNullStreams, id: number, method: string, params: object) {
+	child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+}
+
+function workBuddyLoginUrl(value: unknown) {
+	if (typeof value !== 'string' || value.length >= 8192) return;
+	try {
+		const url = new URL(value);
+		if (!url.username && !url.password && url.origin === 'https://copilot.tencent.com' && url.pathname === '/login') {
+			return url.href;
+		}
+	} catch {
+		// ACP 返回无效授权地址时，不启动浏览器。
+	}
+}
+
+export async function authorizeWorkBuddy(
+	cli: WorkBuddyCommand,
+	openBrowser: (url: string) => Promise<void>,
+	signal: AbortSignal
+) {
+	const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'ocs-workbuddy-auth-'));
+	try {
+		let requested = false;
+		let authorized = false;
+		let opening: Promise<boolean> | undefined;
+		await runCli(
+			cli,
+			acpFlags,
+			(child, stop) => {
+				const lines = createInterface({ input: child.stdout });
+				const finish = () => {
+					lines.close();
+					stop();
+				};
+				lines.on('line', (line) => {
+					const event = readCliEvent(line);
+					if (!event || signal.aborted) return;
+					if (event.id === 1 && !requested) {
+						const methods = isRecord(event.result) && event.result.protocolVersion === 1 && event.result.authMethods;
+						if (
+							!Array.isArray(methods) ||
+							!methods.some(
+								(method: unknown) =>
+									isRecord(method) && method.id === 'internal' && (method.type === undefined || method.type === 'agent')
+							)
+						)
+							return finish();
+						requested = true;
+						sendAcp(child, 2, 'authenticate', { methodId: 'internal' });
+					} else if (requested && event.id === undefined && event.method === '_codebuddy.ai/authUrl' && !opening) {
+						const url = workBuddyLoginUrl(isRecord(event.params) && event.params.authUrl);
+						if (!url) return finish();
+						opening = openBrowser(url).then(
+							() => true,
+							() => {
+								finish();
+								return false;
+							}
+						);
+					} else if (requested && event.id === 2) {
+						authorized = !event.error && isRecord(event.result);
+						finish();
+					}
+				});
+				sendAcp(child, 1, 'initialize', acpInitialize);
+			},
+			cwd,
+			signal,
+			5 * 60 * 1000
+		);
+		if (!authorized || (opening && !(await opening))) throw new AnsweringError('WORKBUDDY_BROWSER_LOGIN_FAILED');
+	} finally {
+		await fs.rm(cwd, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+	}
+}
+
 async function discoverModels(cli: WorkBuddyCommand, cwd: string): Promise<WorkBuddyModel[]> {
 	const { stdout } = await runCli(
 		cli,
-		['--acp', '--tools=', '--strict-mcp-config', '--no-session-persistence', '--setting-sources', 'project,local'],
+		acpFlags,
 		(child, stop) => {
-			const send = (id: number, method: string, params: object) =>
-				child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
 			createInterface({ input: child.stdout }).on('line', (line) => {
 				const event = readCliEvent(line);
-				if (event?.id === 1 && isRecord(event.result)) send(2, 'session/new', { cwd, mcpServers: [] });
+				if (event?.id === 1 && isRecord(event.result)) sendAcp(child, 2, 'session/new', { cwd, mcpServers: [] });
 				if (event?.id === 2 || (event?.id === 1 && event.error)) stop();
 			});
-			send(1, 'initialize', {
-				protocolVersion: 1,
-				clientCapabilities: {},
-				clientInfo: { name: 'OCS Desktop', version: '1.0.0' }
-			});
+			sendAcp(child, 1, 'initialize', acpInitialize);
 		},
 		cwd,
 		AbortSignal.timeout(12000)

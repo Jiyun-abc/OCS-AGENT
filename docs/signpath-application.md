@@ -10,7 +10,7 @@
 
 | 字段                            | 填写内容                                                                                                       |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Project Name                    | OCS Desktop Community                                                                                          |
+| Project Name                    | OCS AGENT                                                                                                      |
 | Repository URL                  | https://github.com/Jiyun-abc/ocs-desktop-community                                                             |
 | Homepage URL                    | https://github.com/Jiyun-abc/ocs-desktop-community                                                             |
 | Download URL                    | https://github.com/Jiyun-abc/ocs-desktop-community （README 的“下载与代码签名”已说明使用 SignPath Foundation） |
@@ -33,7 +33,7 @@
 ## Description
 
 ```text
-OCS Desktop Community is a community fork of OCS Desktop for Windows. It adds an AI agent answering panel for Chaoxing chapter exercises, supporting Codex, WorkBuddy, TRAE, and the OpenAI API with each user's own account or API key. The application does not bundle credentials or telemetry. The Windows x64 installer includes Electron, ScriptCat, Python 3.12, faster-whisper, PyAV, and the OpenAI Whisper small.en model for local listening transcription.
+OCS AGENT is a community fork of OCS Desktop for Windows. It adds an AI agent answering panel for Chaoxing chapter exercises, supporting Codex, WorkBuddy, TRAE, the OpenAI API, and the DeepSeek API with each user's own account or API key. The application does not bundle credentials or telemetry. The Windows x64 installer includes Electron, ScriptCat, Python 3.12, faster-whisper, PyAV, and the OpenAI Whisper small.en model for local listening transcription.
 ```
 
 ## Reputation

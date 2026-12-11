@@ -2,7 +2,7 @@
 
 最后更新：2026-12-08
 
-OCS Desktop Community 是社区维护的非官方分支，与 OCS、OpenAI、腾讯、TRAE、超星均无隶属关系。
+OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 OCS、OpenAI、DeepSeek、腾讯、TRAE、超星均无隶属关系。
 
 ## 本软件不收集的数据
 
@@ -11,13 +11,14 @@ OCS Desktop Community 是社区维护的非官方分支，与 OCS、OpenAI、腾
 
 ## 保存在本机的数据
 
-| 数据 | 位置 | 说明 |
-| --- | --- | --- |
-| OpenAI API Key | 应用数据目录 `answering/openai.key` | 使用 Electron safeStorage（Windows DPAPI 等）加密 |
-| 超星登录态 | 应用数据目录 `answering/profiles/<hash>` | 专用 Chromium profile，仅本机使用 |
-| Codex 登录 | 用户主目录 `~/.codex` | 由官方 Codex CLI 管理 |
-| WorkBuddy 登录 | 用户主目录 `~/.ocs-workbuddy-code` | OCS 专用 CLI 配置目录 |
-| TRAE 登录 | 用户主目录 `~/.ocs-trae-code` | OCS 专用 CLI 配置目录 |
+| 数据             | 位置                                     | 说明                                              |
+| ---------------- | ---------------------------------------- | ------------------------------------------------- |
+| OpenAI API Key   | 应用数据目录 `answering/openai.key`      | 使用 Electron safeStorage（Windows DPAPI 等）加密 |
+| DeepSeek API Key | 应用数据目录 `answering/deepseek.key`    | 使用 Electron safeStorage（Windows DPAPI 等）加密 |
+| 超星登录态       | 应用数据目录 `answering/profiles/<hash>` | 专用 Chromium profile，仅本机使用                 |
+| Codex 登录       | 用户主目录 `~/.codex`                    | 由官方 Codex CLI 管理                             |
+| WorkBuddy 登录   | 用户主目录 `~/.ocs-workbuddy-code`       | OCS 专用 CLI 配置目录                             |
+| TRAE 登录        | 用户主目录 `~/.ocs-trae-code`            | OCS 专用 CLI 配置目录                             |
 
 删除应用数据目录即可清除本机配置、登录态和密钥。如与他人共用同一个 Windows 账户，还应清理上述 CLI 登录目录。
 
@@ -26,6 +27,7 @@ OCS Desktop Community 是社区维护的非官方分支，与 OCS、OpenAI、腾
 只有在你勾选“允许发送题面数据”并开始答题后，本软件才会把当前任务中待答题的题干、选项、题图、听力转写文本以及必要的提示词发送给你选择的智能体服务：
 
 - Codex / OpenAI API：发送给 OpenAI
+- DeepSeek API：发送给 DeepSeek
 - WorkBuddy：发送给腾讯
 - TRAE：发送给 TRAE
 

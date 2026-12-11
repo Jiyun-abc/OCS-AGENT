@@ -1,6 +1,6 @@
 {
 	"name": "@ocs-desktop/app",
-	"version": "3.11.1-community.5",
+	"version": "3.11.1-community.6",
 	"description": "desktop for userscript",
 	"main": "./out/main/index.js",
 	"desktopName": "ocs-desktop-community.desktop",
