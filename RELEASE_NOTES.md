@@ -2,6 +2,8 @@
 
 DeepSeek API 接入与 WorkBuddy 连接体验更新。完整功能见 [README](README.md)，历史变更见 [更新日志](CHANGELOG.community.md)。
 
+> 项目名称已更新为 OCS AGENT；安装包、可执行文件和应用数据目录保留 `OCS Desktop Community` 名称以兼容旧版本。
+
 ## 本次更新
 
 ### 新增
