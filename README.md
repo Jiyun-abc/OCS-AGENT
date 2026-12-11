@@ -22,11 +22,7 @@ OCS AGENT 是基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tr
 
 ## 功能演示
 
-<p align="center">
-  <img src="docs/demo/agent-answering-demo.gif" width="820" alt="OCS AGENT Agent 答题流程演示">
-</p>
-
-演示为实际界面录屏：从首页欢迎弹窗打开「Agent 答题教程」，依次浏览 5 个步骤。完整操作见 [Agent 答题文档](docs/answering-v2.1.md)。
+以下为软件内「Agent 答题教程」的 5 个步骤，完整操作见 [Agent 答题文档](docs/answering-v2.1.md)。
 
 | 1. 打开 Agent 答题面板 | 2. 在专用浏览器打开练习 |
 | --- | --- |
