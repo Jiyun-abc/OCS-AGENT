@@ -40,4 +40,4 @@ OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 
 ## 联系方式
 
 如对隐私政策有疑问，请在本仓库提交 Issue：
-<https://github.com/Jiyun-abc/ocs-desktop-community/issues>
+<https://github.com/Jiyun-abc/OCS-AGENT/issues>

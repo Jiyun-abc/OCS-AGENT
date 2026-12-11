@@ -3,7 +3,7 @@
 Last updated: 2026-12-09
 
 Project: OCS AGENT (formerly OCS Desktop Community)  
-Repository: <https://github.com/Jiyun-abc/ocs-desktop-community>  
+Repository: <https://github.com/Jiyun-abc/OCS-AGENT>  
 Signing service: [SignPath Foundation](https://signpath.org/) / SignPath.io
 
 ## Current status
@@ -64,6 +64,6 @@ If a signed artifact is built from unauthorized source, is compromised, or no lo
 
 Changes to this policy are committed to this repository. Questions about signing can be raised in the repository issue tracker:
 
-<https://github.com/Jiyun-abc/ocs-desktop-community/issues>
+<https://github.com/Jiyun-abc/OCS-AGENT/issues>
 
 Security reports should use GitHub Security Advisories when available.

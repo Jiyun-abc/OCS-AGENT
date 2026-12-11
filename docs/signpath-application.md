@@ -8,27 +8,27 @@
 
 ## 表单字段
 
-| 字段                            | 填写内容                                                                                                       |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Project Name                    | OCS AGENT                                                                                                      |
-| Repository URL                  | https://github.com/Jiyun-abc/ocs-desktop-community                                                             |
-| Homepage URL                    | https://github.com/Jiyun-abc/ocs-desktop-community                                                             |
-| Download URL                    | https://github.com/Jiyun-abc/ocs-desktop-community （README 的“下载与代码签名”已说明使用 SignPath Foundation） |
-| Privacy Policy URL              | https://github.com/Jiyun-abc/ocs-desktop-community/blob/main/docs/privacy.md                                   |
-| Wikipedia URL                   | 留空                                                                                                           |
-| Tagline                         | A community fork of OCS Desktop adding an AI agent answering panel for Chaoxing exercises.                     |
-| Category                        | Educational（也可选 AI Tools）                                                                                 |
-| Maintainer Type                 | Individual maintainer(s)（若按社区项目填写，可选 Independent community project）                               |
-| Build System                    | GitHub Actions                                                                                                 |
-| First Name                      | 你本人填写                                                                                                     |
-| Last Name                       | 你本人填写                                                                                                     |
-| Email                           | 你本人填写                                                                                                     |
-| Company Name                    | 留空或你本人填写                                                                                               |
-| Primary Discovery Channel       | AI / LLM tools                                                                                                 |
-| Please specify the exact source | AI assistant recommendation during project setup                                                               |
-| Code of Conduct                 | 你本人勾选                                                                                                     |
-| Privacy consent                 | 你本人勾选                                                                                                     |
-| Marketing consent               | 可选，不勾选不影响申请                                                                                         |
+| 字段                            | 填写内容                                                                                           |
+| ------------------------------- | -------------------------------------------------------------------------------------------------- |
+| Project Name                    | OCS AGENT                                                                                          |
+| Repository URL                  | https://github.com/Jiyun-abc/OCS-AGENT                                                             |
+| Homepage URL                    | https://github.com/Jiyun-abc/OCS-AGENT                                                             |
+| Download URL                    | https://github.com/Jiyun-abc/OCS-AGENT （README 的“下载与代码签名”已说明使用 SignPath Foundation） |
+| Privacy Policy URL              | https://github.com/Jiyun-abc/OCS-AGENT/blob/main/docs/privacy.md                                   |
+| Wikipedia URL                   | 留空                                                                                               |
+| Tagline                         | A community fork of OCS Desktop adding an AI agent answering panel for Chaoxing exercises.         |
+| Category                        | Educational（也可选 AI Tools）                                                                     |
+| Maintainer Type                 | Individual maintainer(s)（若按社区项目填写，可选 Independent community project）                   |
+| Build System                    | GitHub Actions                                                                                     |
+| First Name                      | 你本人填写                                                                                         |
+| Last Name                       | 你本人填写                                                                                         |
+| Email                           | 你本人填写                                                                                         |
+| Company Name                    | 留空或你本人填写                                                                                   |
+| Primary Discovery Channel       | AI / LLM tools                                                                                     |
+| Please specify the exact source | AI assistant recommendation during project setup                                                   |
+| Code of Conduct                 | 你本人勾选                                                                                         |
+| Privacy consent                 | 你本人勾选                                                                                         |
+| Marketing consent               | 可选，不勾选不影响申请                                                                             |
 
 ## Description
 
@@ -42,7 +42,7 @@ OCS AGENT is a community fork of OCS Desktop for Windows. It adds an AI agent an
 New community fork of the established OCS project:
 - Upstream OCS Desktop: https://github.com/ocsjs/ocs-desktop (295 stars, 50 forks, active since 2023)
 - Upstream OCS scripts: https://github.com/ocsjs/ocsjs (5,677 stars, 391 forks, active since 2020)
-- This fork: https://github.com/Jiyun-abc/ocs-desktop-community
+- This fork: https://github.com/Jiyun-abc/OCS-AGENT
 
 The fork builds on the upstream release and existing user base. Independent download statistics for this new repository are not yet available.
 ```

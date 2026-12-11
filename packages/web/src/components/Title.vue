@@ -419,7 +419,7 @@ function showAgentChangelog() {
 					if (!href) return;
 					event.preventDefault();
 					// 相对文档链接以社区仓库为准，发布包中无需查找源码目录。
-					const url = new URL(href, 'https://github.com/Jiyun-abc/ocs-desktop-community/blob/main/');
+					const url = new URL(href, 'https://github.com/Jiyun-abc/OCS-AGENT/blob/main/');
 					if (url.protocol === 'https:' || url.protocol === 'http:') {
 						shell.openExternal(url.href).catch(() => Message.error('无法打开链接'));
 					}

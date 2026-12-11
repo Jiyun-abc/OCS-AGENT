@@ -1,11 +1,11 @@
 blank_issues_enabled: false
 contact_links:
   - name: 使用说明
-    url: https://github.com/Jiyun-abc/ocs-desktop-community/blob/main/README.md
+    url: https://github.com/Jiyun-abc/OCS-AGENT/blob/main/README.md
     about: 查看安装、连接智能体和隐私说明
   - name: 问题反馈
-    url: https://github.com/Jiyun-abc/ocs-desktop-community/issues
+    url: https://github.com/Jiyun-abc/OCS-AGENT/issues
     about: 提交 Bug、使用问题或功能建议
   - name: 发布说明
-    url: https://github.com/Jiyun-abc/ocs-desktop-community/releases
+    url: https://github.com/Jiyun-abc/OCS-AGENT/releases
     about: 下载最新安装包和查看更新说明

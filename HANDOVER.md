@@ -338,11 +338,11 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 
 ### 7.5 发布到 GitHub
 
-1. 当前仓库地址：<https://github.com/Jiyun-abc/ocs-desktop-community>。
+1. 当前仓库地址：<https://github.com/Jiyun-abc/OCS-AGENT>。
 2. 在本仓库执行：
 
 ```bash
-git remote add origin https://github.com/Jiyun-abc/ocs-desktop-community.git
+git remote add origin https://github.com/Jiyun-abc/OCS-AGENT.git
 git push -u origin main
 ```
 

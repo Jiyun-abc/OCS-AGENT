@@ -57,7 +57,7 @@ OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧�
 
 ## 下载与代码签名
 
-最新安装包见 [GitHub Releases](https://github.com/Jiyun-abc/ocs-desktop-community/releases)。
+最新安装包见 [GitHub Releases](https://github.com/Jiyun-abc/OCS-AGENT/releases)。
 
 ### 代码签名状态
 
@@ -72,7 +72,7 @@ Get-FileHash .\ocs-desktop-community-<version>-win-x64.exe -Algorithm SHA256
 带 attestation 的版本可以用 GitHub CLI 验证：
 
 ```powershell
-gh attestation verify .\ocs-desktop-community-<version>-win-x64.exe --repo Jiyun-abc/ocs-desktop-community
+gh attestation verify .\ocs-desktop-community-<version>-win-x64.exe --repo Jiyun-abc/OCS-AGENT
 ```
 
 完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
