@@ -12,6 +12,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   release:
@@ -55,6 +57,24 @@ jobs:
       - name: Build and sign
         run: pnpm build
 
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem releases -File | Where-Object { $_.Extension -in '.exe', '.zip' }
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($file.Name)"
+          }
+          $lines | Set-Content releases/SHA256SUMS.txt -Encoding ascii
+          Get-Content releases/SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            releases/*.exe
+            releases/*.zip
+
       - name: List release artifacts
         shell: pwsh
         run: Get-ChildItem releases -File | Select-Object Name, Length
@@ -68,4 +88,4 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --title "OCS Desktop Community $TAG" \
             --notes-file RELEASE_NOTES.md
-          gh release upload "$TAG" releases/*.exe releases/*.zip --clobber
+          gh release upload "$TAG" releases/*.exe releases/*.zip releases/SHA256SUMS.txt --clobber

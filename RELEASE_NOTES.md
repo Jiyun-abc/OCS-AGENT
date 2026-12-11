@@ -144,7 +144,9 @@ Windows x64 发布包已内置 Python 3.12、faster-whisper、PyAV 和 `small.en
 - 社区版默认关闭自动更新（`publish: null`，无 `app-update.yml` 时跳过检查），新版通过本仓库 Releases 手动下载。
 - Windows x64 安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型；用户无需安装 Node.js、pnpm、Python 或 uv。Tampermonkey 由用户选择后从扩展商店下载。
 - 首次启动仍需联网，自动下载并校验约 163 MiB 的 Chrome for Testing。
-- 本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Release 会附带 Authenticode 签名；审核通过前的构建为未签名版本，Windows SmartScreen 可能提示。签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
+- SignPath Foundation 免费代码签名申请未通过（原因是项目公开知名度/外部背书不足）。当前 Release 为未签名版本，Windows SmartScreen 可能提示。
+- 后续 Release 会附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation；当前版本可用 SHA256 校验完整性。
+- 签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
 - 保留 CI、依赖安全审计和 OCR 模块构建工作流；移除上游 Release Please / COS 发布流程。
 
 ## 验证情况
@@ -166,7 +168,7 @@ Windows x64 发布包已内置 Python 3.12、faster-whisper、PyAV 和 `small.en
 5. 自动提交依赖页面回执与确认弹窗；不满足条件时会转人工提交。
 6. 平台样本测试需要本机 Chromium，CI 默认跳过。
 7. 社区版不自动更新，避免被上游 OCS 包覆盖而丢失 Agent 答题功能。
-8. 安装包默认未签名，Windows 可能提示 SmartScreen。
+8. SignPath Foundation 申请未通过；当前安装包未签名，Windows 可能提示 SmartScreen。请用 SHA256SUMS.txt 校验下载文件。
 
 ## 下载与安装
 
@@ -176,9 +178,25 @@ Windows x64 发布包已内置 Python 3.12、faster-whisper、PyAV 和 `small.en
 - 安装包已内置 Electron、ScriptCat、Python 3.12、faster-whisper、PyAV 和 `small.en` 模型
 - 用户无需安装 Node.js、pnpm、Python 或 uv
 - 首次启动需要联网下载并校验 Chrome for Testing（约 163 MiB）
-- 代码签名：正在申请 SignPath Foundation 免费代码签名；通过后 Release 会附带 Authenticode 签名
+- 代码签名：SignPath Foundation 申请未通过；当前版本未签名
+- 完整性校验：Release 附带 `SHA256SUMS.txt`；后续版本附带 build provenance attestation
 - 使用 Agent 答题需要自己的服务账号或 API Key；Codex、WorkBuddy、TRAE 还需要各自官方 CLI
 - 请勿把 `%APPDATA%\OCS Desktop Community` 或任何浏览器 profile 复制给他人
+
+## 校验下载文件
+
+当前版本未签名。下载后计算 SHA256，并与 Release 页面的 `SHA256SUMS.txt` 对照：
+
+```powershell
+Get-FileHash .\ocs-desktop-community-3.11.1-community.5-win-x64.exe -Algorithm SHA256
+Get-FileHash .\ocs-desktop-community-3.11.1-community.5-win-x64.zip -Algorithm SHA256
+```
+
+带 build provenance attestation 的版本可以用 GitHub CLI 验证：
+
+```powershell
+gh attestation verify .\ocs-desktop-community-<version>-win-x64.exe --repo Jiyun-abc/ocs-desktop-community
+```
 
 ## 致谢
 

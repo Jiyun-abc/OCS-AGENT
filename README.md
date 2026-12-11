@@ -42,7 +42,23 @@
 
 最新安装包见 [GitHub Releases](https://github.com/Jiyun-abc/ocs-desktop-community/releases)。
 
-本项目已向 [SignPath Foundation](https://signpath.org/) 申请免费代码签名。审核通过后的 Windows 安装包会附带 Authenticode 签名；审核通过前的构建为未签名版本，并在 Release 说明中标注。完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
+### 代码签名状态
+
+[SignPath Foundation](https://signpath.org/) 的免费代码签名申请未通过，原因是项目目前的公开知名度和外部背书不足。当前 Windows 安装包**未签名**，Windows SmartScreen 可能提示。
+
+后续 Release 会附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation。当前版本可计算 SHA256，并与 Release 页面的 `SHA256SUMS.txt` 对照：
+
+```powershell
+Get-FileHash .\ocs-desktop-community-3.11.1-community.5-win-x64.exe -Algorithm SHA256
+```
+
+带 attestation 的版本可以用 GitHub CLI 验证：
+
+```powershell
+gh attestation verify .\ocs-desktop-community-<version>-win-x64.exe --repo Jiyun-abc/ocs-desktop-community
+```
+
+完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。
 
 ## 初始化项目依赖
 
