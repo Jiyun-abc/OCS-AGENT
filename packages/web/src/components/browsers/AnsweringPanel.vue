@@ -225,6 +225,14 @@
 								:disabled="busy || active"
 							/>
 						</a-form-item>
+						<a-form-item label="本次运行最多模型调用次数">
+							<a-input-number
+								v-model="settings.maxCalls"
+								:min="1"
+								:max="1000"
+								:precision="0"
+							/>
+						</a-form-item>
 						<a-form-item label="复核轮次">
 							<a-input-number
 								v-model="settings.reviewRounds"
@@ -265,40 +273,24 @@
 								/>
 							</a-form-item>
 						</template>
-						<a-space wrap>
-							<a-checkbox v-model="settings.manualReview">每题回填前人工审核</a-checkbox>
-							<a-checkbox v-model="settings.preserveAnswers">保留已有答案</a-checkbox>
-						</a-space>
-						<a-form-item label="提交方式">
-							<a-radio-group
-								v-model="settings.submitPolicy"
-								:disabled="busy || active"
-							>
-								<a-radio value="manual">人工提交</a-radio>
-								<a-radio value="auto">自动提交</a-radio>
-							</a-radio-group>
-						</a-form-item>
-						<a-form-item label="本次运行最多模型调用次数">
-							<a-input-number
-								v-model="settings.maxCalls"
-								:min="1"
-								:max="1000"
-								:precision="0"
-							/>
-						</a-form-item>
-						<a-button
-							:disabled="busy"
-							@click="saveSettings"
-							>保存设置</a-button
-						>
+						<AnsweringPolicySettings
+							v-model="settings"
+							:disabled="busy || connecting || active"
+							@save="saveSettings"
+						/>
 					</a-form>
 				</a-collapse-item>
 			</a-collapse>
 			<a-alert type="info">
-				<template v-if="(active ? run?.submitPolicy : settings?.submitPolicy) === 'auto'">
-					超星章节测验答完后自动提交，确认成功后继续下一任务点。听力章节测验由你提交。
+				<template v-if="!active && settings && settings.submitPolicy !== settings.listeningSubmitPolicy">
+					含听力的测验{{ settings.listeningSubmitPolicy === 'auto' ? '自动提交' : '人工提交' }}，其他测验{{
+						settings.submitPolicy === 'auto' ? '自动提交' : '人工提交'
+					}}。自动提交成功后继续下一任务点。
 				</template>
-				<template v-else> 确认没有待答题的任务点会自动跳过。答题后请在专用浏览器里检查并提交。 </template>
+				<template v-else-if="(active ? run?.submitPolicy : settings?.submitPolicy) === 'auto'">
+					答完后自动提交，确认成功后继续下一任务点。若有题目未完成，请在专用浏览器核对并提交。
+				</template>
+				<template v-else>答题后请在专用浏览器里检查并提交。</template>
 			</a-alert>
 			<a-alert
 				v-if="selected?.multiplePendingAssessments"
@@ -370,7 +362,12 @@
 			<a-alert v-if="detection">{{ detection }}</a-alert>
 			<template v-if="run">
 				<a-alert :type="run.blockedReason || run.summary.unsupported || run.summary.failed ? 'warning' : 'info'">
-					{{ (runConcurrency ?? 1) > 1 && run.state === 'ANSWERING' ? '并发作答中' : stateLabels[run.state] }}
+					<template v-if="run.state === 'AWAITING_SUBMIT' && run.blockedReason === 'SUBMIT_UNKNOWN'"
+						>等待核实提交结果</template
+					>
+					<template v-else>{{
+						(runConcurrency ?? 1) > 1 && run.state === 'ANSWERING' ? '并发作答中' : stateLabels[run.state]
+					}}</template>
 					· 第 {{ run.pageNumber }} 页 · 题目 {{ run.summary.total }} · 已回填 {{ run.summary.applied }} · 已保留
 					{{ run.summary.preserved }} · 已跳过 {{ run.summary.skipped }}
 					<template v-if="run.submission === 'confirmed'"> · 已确认本页提交</template>
@@ -637,6 +634,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { Message } from '@arco-design/web-vue';
+import AnsweringPolicySettings from './AnsweringPolicySettings.vue';
 import {
 	ANSWERING_VERSION,
 	CLI_LOGIN_ERRORS,
@@ -654,6 +652,7 @@ import {
 	isTerminalRun,
 	reasoningEffortsForModel,
 	validAnswer,
+	workBuddyModelEfforts,
 	workBuddyModelLabel
 } from '@ocs-desktop/common/web';
 import type {
@@ -842,7 +841,8 @@ const reviewerModel = computed(() => settings.value?.reviewerModelId || settings
 function modelEfforts(model: string) {
 	if (apiProvider.value === 'openai') return reasoningEffortsForModel(model);
 	if (apiProvider.value === 'deepseek') return deepSeekEffortsForModel(model);
-	return providerModels.value.find(({ id }) => id === model)?.efforts ?? [];
+	const reported = providerModels.value.find(({ id }) => id === model)?.efforts ?? [];
+	return providerId.value === 'workbuddy' ? workBuddyModelEfforts(model, reported) : reported;
 }
 
 function effortOptions(model: string) {
@@ -864,7 +864,10 @@ const matches = ref<string[]>([]);
 const gate = computed(() => run.value?.gate);
 const selected = computed(() => tabs.value.find((tab) => tab.pageId === pageId.value));
 const autoSubmitBlocked = computed(
-	() => settings.value?.submitPolicy === 'auto' && !!selected.value?.multiplePendingAssessments
+	() =>
+		settings.value?.submitPolicy === 'auto' &&
+		settings.value.listeningSubmitPolicy === 'auto' &&
+		!!selected.value?.multiplePendingAssessments
 );
 const active = computed(() => !!run.value && !isTerminalRun(run.value.state));
 const canResume = computed(
@@ -958,13 +961,14 @@ function codeMessage(code: string) {
 		ANSWER_ABSTAINED: 'Agent 无法可靠作答。',
 		BUDGET_EXCEEDED: '达到本次运行的模型调用上限。',
 		APPLY_UNCONFIRMED: '回填结果未确认，请在浏览器检查当前答案。',
-		SUBMIT_UNKNOWN: '尚未读到同一章节测验的完成回执，请在浏览器核实。',
+		SUBMIT_UNKNOWN: '尚未确认本次测验是否提交成功。请先核实浏览器中的结果，再查询提交回执，避免重复提交。',
 		SUBMIT_INCOMPLETE: '提交前发现答案未填写完整。请在浏览器检查缺漏，再重新探测。',
 		SUBMIT_ANSWER_CHANGED: '提交前发现答案已变动。请在浏览器核对答案和确认弹窗，再重新探测。',
 		SUBMIT_CROSS_ORIGIN: '确认弹窗与答题表单位于不同来源。请在专用浏览器核对并手动提交，再查询回执。',
-		SUBMIT_MULTIPLE_ASSESSMENTS: '当前卡片同时有多份待交测验。请切换为人工提交后开始答题。',
+		SUBMIT_MULTIPLE_ASSESSMENTS: '当前卡片有多份待交测验。请将对应测验的提交方式切换为人工提交后开始答题。',
 		SUBMIT_MANUAL_REQUIRED: '请在专用浏览器补答剩余题目并手动提交，再查询回执。',
-		SUBMIT_NOT_READY: '自动提交尚未发起。请在浏览器检查测验页面和提交按钮。',
+		SUBMIT_NOT_READY: '测验表单或提交按钮尚未就绪。请检查按钮是否可点击，再重新探测。',
+		SUBMIT_CONFIRM_NOT_READY: '未找到可安全点击的提交确认按钮。请检查页面提示和剩余题目，再重新探测。',
 		NAVIGATION_UNCONFIRMED: '未能确认已进入下一任务点，请在专用浏览器检查课程进度。',
 		INVALID_CONFIG: '请检查模型 ID、复核设置和密钥格式。',
 		CONCURRENT_RUN: '已有运行，请恢复或停止该运行。',

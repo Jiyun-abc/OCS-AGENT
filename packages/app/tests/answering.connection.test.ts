@@ -5,7 +5,13 @@ import path from 'path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ANSWERING_VERSION, DEFAULT_ANSWERING_CONFIG } from '@ocs-desktop/common';
 import type { ApiProviderId, QuestionSnapshot, RunConfig } from '@ocs-desktop/common';
-import { connectAnswerProvider, getAnswerProvider, getAnswerSettings, setAnswerKey } from '../src/answering/settings';
+import {
+	connectAnswerProvider,
+	getAnswerProvider,
+	getAnswerSettings,
+	setAnswerConfig,
+	setAnswerKey
+} from '../src/answering/settings';
 
 const mocks = vi.hoisted(() => ({ getPath: vi.fn(), fetch: vi.fn(), getConfig: vi.fn(), setConfig: vi.fn() }));
 vi.mock('electron', () => ({
@@ -100,6 +106,47 @@ it('通过真实答题响应解析验证模型，再写入密钥和已选设置'
 		lastConnection: undefined
 	});
 	expect(mocks.fetch).not.toHaveBeenCalled();
+});
+
+it('首次打开时听力题跟随全局审核与提交设置', async () => {
+	mocks.getConfig.mockReturnValue({});
+	const { config } = await getAnswerSettings();
+	expect(config.listeningManualReview).toBe(config.manualReview);
+	expect(config.listeningSubmitPolicy).toBe(config.submitPolicy);
+});
+
+it('迁移已有的听力设置，保存后保留与全局暂时相同的独立提交选项', async () => {
+	const previous: RunConfig = {
+		...DEFAULT_ANSWERING_CONFIG,
+		primaryProvider: 'workbuddy',
+		modelId: 'hy4std',
+		submitPolicy: 'auto',
+		listeningSubmitPolicy: 'manual',
+		listeningManualReview: false,
+		preserveAnswers: false
+	};
+	mocks.getConfig.mockReturnValue({ answering: { config: previous } });
+	expect((await getAnswerSettings()).config).toEqual(previous);
+	const next: RunConfig = {
+		...previous,
+		submitPolicy: 'manual',
+		independentListeningReview: false,
+		independentListeningSubmit: true
+	};
+	setAnswerConfig(next);
+	expect(mocks.setConfig).toHaveBeenCalledExactlyOnceWith('answering.config', next);
+	mocks.getConfig.mockReturnValue({ answering: { config: JSON.parse(JSON.stringify(next)) } });
+	expect((await getAnswerSettings()).config).toEqual(next);
+});
+
+it('升级前已开自动提交的配置保留原连接，听力仍默认人工确认和人工提交', async () => {
+	const saved = { ...DEFAULT_ANSWERING_CONFIG, primaryProvider: 'workbuddy', modelId: 'hy4std', submitPolicy: 'auto' };
+	const old = { ...saved, listeningManualReview: undefined, listeningSubmitPolicy: undefined };
+	const config = JSON.parse(JSON.stringify(old));
+	mocks.getConfig.mockReturnValue({ answering: { config, lastConnection: { config, models: [] } } });
+	const result = await getAnswerSettings();
+	expect(result.config).toEqual({ ...saved, listeningManualReview: true, listeningSubmitPolicy: 'manual' });
+	expect(result.lastConnection?.config).toEqual(result.config);
 });
 
 it('兼容旧版只保存智能体和模型的设置', async () => {

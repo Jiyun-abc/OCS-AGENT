@@ -4,7 +4,7 @@ import os from 'os';
 import path from 'path';
 import { PassThrough } from 'stream';
 import { afterEach, expect, it, vi } from 'vitest';
-import { workBuddyModelLabel } from '@ocs-desktop/common';
+import { ANSWERING_VERSION, workBuddyModelEfforts, workBuddyModelLabel } from '@ocs-desktop/common';
 import type { QuestionSnapshot } from '@ocs-desktop/common';
 import { authorizeWorkBuddy, findWorkBuddy, listWorkBuddyModels, WorkBuddyProvider } from '../src/answering/workbuddy';
 
@@ -282,6 +282,84 @@ it('同一个 WorkBuddy 供应商并发运行两个独立 CLI 会话，各自读
 		{ status: 'rejected', reason: { code: 'WORKBUDDY_UNAVAILABLE' } },
 		{ status: 'fulfilled', value: true }
 	]);
+});
+
+it('模型目录缺项或缺少档位时，HY4 Flash 免积分版仍能选择高且不重复显示', () => {
+	expect(workBuddyModelEfforts('hy4flash-free')).toEqual(['high']);
+	expect(workBuddyModelEfforts('hy4flash-free', [])).toEqual(['high']);
+	expect(workBuddyModelEfforts('hy4flash-free', ['high'])).toEqual(['high']);
+	expect(workBuddyModelEfforts('hy4flash', [])).toEqual([]);
+});
+
+it('HY4 Flash 免积分版选择高时，主答和复核都直接使用原模型和 high', async () => {
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	const question: QuestionSnapshot = {
+		questionId: 'flash-test',
+		kind: 'single',
+		stem: '选择 OK',
+		options: [
+			{ id: 'A', text: 'OK', attachmentIds: [] },
+			{ id: 'B', text: '其他', attachmentIds: [] }
+		],
+		blanks: 0,
+		attachments: [],
+		fingerprint: 'flash-test',
+		existingAnswer: false
+	};
+	const base = { schemaVersion: ANSWERING_VERSION, questionId: question.questionId, kind: question.kind };
+	const signal = new AbortController().signal;
+	const start = spawn.mock.calls.length;
+	runWithResult({
+		subtype: 'success',
+		result: JSON.stringify({
+			...base,
+			status: 'answered',
+			answer: { optionId: 'A' },
+			rationale: 'OK',
+			abstainReason: null
+		})
+	});
+	const { result } = await provider.answer('hy4flash-free', question, [], signal, 'high');
+	if (result.status !== 'answered') throw new Error('主答失败');
+	runWithResult({
+		subtype: 'success',
+		result: JSON.stringify({ ...base, verdict: 'agree', reason: '正确', correctedAnswer: null })
+	});
+	await expect(provider.verify('hy4flash-free', question, [], signal, result, 'high')).resolves.toMatchObject({
+		verdict: 'agree'
+	});
+	const calls = spawn.mock.calls.slice(start);
+	expect(calls).toHaveLength(2);
+	for (const [, args] of calls) {
+		expect(args).not.toContain('--acp');
+		expect(args.slice(args.indexOf('--model'), args.indexOf('--model') + 4)).toEqual([
+			'--model',
+			'hy4flash-free',
+			'--effort',
+			'high'
+		]);
+	}
+});
+
+it('HY4 Flash 免积分版五题并发时保留高档并分别执行请求', async () => {
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	const inputs = Array.from({ length: 5 }, () => runWithResult({ subtype: 'success', result: '{"ok":true}' }));
+	const start = spawn.mock.calls.length;
+	await Promise.all(inputs.map(() => provider.check('hy4flash-free', 'high')));
+	const calls = spawn.mock.calls.slice(start);
+	expect(calls).toHaveLength(5);
+	expect(new Set(calls.map(([, , options]) => options.cwd)).size).toBe(5);
+	for (const [, args] of calls) {
+		expect(args[args.indexOf('--model') + 1]).toBe('hy4flash-free');
+		expect(args[args.indexOf('--effort') + 1]).toBe('high');
+	}
+});
+
+it('免积分版的高档兼容处理不放行其他强度或同名积分版', async () => {
+	runWithCatalog();
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	await expect(provider.check('hy4flash-free', 'max')).rejects.toMatchObject({ code: 'WORKBUDDY_EFFORT_UNAVAILABLE' });
+	await expect(provider.check('hy4flash', 'high')).rejects.toMatchObject({ code: 'WORKBUDDY_EFFORT_UNAVAILABLE' });
 });
 
 it('只向本地 CLI 传入模型公布的强度，遇到不支持的档位不发送测试请求', async () => {

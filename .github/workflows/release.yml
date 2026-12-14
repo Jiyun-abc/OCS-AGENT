@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布的 tag，例如 v3.11.1-community.6'
+        description: '要发布的已有 tag，例如 v3.11.1-community.7'
         required: true
 
 permissions:
@@ -32,6 +32,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+
+      - name: Verify version and archive tagged source
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $appVersion = (Get-Content packages/app/package.json -Raw | ConvertFrom-Json).version
+          if ($version -cne $appVersion -or $env:TAG -cne "v$version") {
+            throw "Version mismatch: $version / $appVersion / $env:TAG"
+          }
+          New-Item -ItemType Directory -Force releases | Out-Null
+          git -c core.autocrlf=false archive --format=zip --prefix="OCS-AGENT-$version/" --output="releases/OCS-AGENT-$version-source.zip" HEAD
 
       - name: Install Node.js
         uses: actions/setup-node@v7
@@ -85,7 +100,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
-            --title "OCS AGENT $TAG" \
-            --notes-file RELEASE_NOTES.md
-          gh release upload "$TAG" releases/*.exe releases/*.zip releases/SHA256SUMS.txt --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" releases/*.exe releases/*.zip releases/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" --verify-tag --title "OCS AGENT $TAG" \
+              --notes-file RELEASE_NOTES.md releases/*.exe releases/*.zip releases/SHA256SUMS.txt
+          fi

@@ -46,6 +46,8 @@ describe('答题契约', () => {
 	it('检查版本和复核轮次', () => {
 		expect(validRunConfig(DEFAULT_ANSWERING_CONFIG)).toBe(true);
 		expect(validRunConfig({ ...DEFAULT_ANSWERING_CONFIG, reviewRounds: 6 })).toBe(false);
+		expect(validRunConfig({ ...DEFAULT_ANSWERING_CONFIG, independentListeningReview: 'false' })).toBe(false);
+		expect(validRunConfig({ ...DEFAULT_ANSWERING_CONFIG, independentListeningSubmit: 1 })).toBe(false);
 		expect(validWorkerCommand({ v: '0.9', id: '1', type: 'browser.tabs' })).toBe(false);
 		expect(validWorkerCommand({ v: ANSWERING_VERSION, id: '1', type: 'launch' })).toBe(false);
 	});
@@ -1709,6 +1711,9 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 
 	it.each([
 		{ delay: '', title: '通过原生确认弹窗提交，收到回执后跳过空任务点' },
+		{ delay: 'dynamic', title: '等待延迟挂载、禁用、重绘的提交控件和分步加载的确认弹窗，只提交一次' },
+		{ delay: 'version-query', title: '识别超星追加参数的回执，等待完成标记和下一节按钮再翻页' },
+		{ delay: 'failed-query', title: '提交返回失败时不重试、不翻页，重开仍保留待核验状态' },
 		{ delay: 'submission', title: '等待原生确认弹窗时取消，随后出现的弹窗不会被提交' },
 		{ delay: 'submission-disabled', title: '等待提交按钮可点击时取消，按钮恢复后不提交' },
 		{ delay: 'open-cancel', title: '等待首个提交按钮时取消，不会打开确认弹窗' },
@@ -1748,7 +1753,7 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 						if (delay === 'receipt-wrong-query') expect(url.searchParams.get('workId')).toBe('43');
 						if (delay === 'receipt-wrong-body') expect(route.request().postDataJSON()).toEqual({ workId: '43' });
 						posts++;
-						await route.fulfill({ json: { status: true } });
+						await route.fulfill({ json: { status: delay !== 'failed-query' } });
 						return;
 					}
 					const refresh = url.searchParams.has('refresh');
@@ -1783,6 +1788,11 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 							}
 							function workPop(submit) {
 								document.documentElement.dataset.submitPrompt = 'waiting';
+								if (location.search.includes('dynamic')) {
+									const original = document.getElementById('popok');
+									original.hidden = true;
+									setTimeout(() => original.hidden = false, 1300);
+								}
 								if (location.search.includes('submission-disabled')) document.getElementById('popok').disabled = true;
 								if (!location.search.includes('submission')) document.getElementById('workpop').hidden = false;
 								document.getElementById('popok').onclick = () => {
@@ -1811,9 +1821,21 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 						<script>
 							function btnBlueSubmit() {
 								const url = new URL(document.getElementById('form1').action);
+								if (${
+									delay === 'version-query' || delay === 'receipt-match-query'
+								}) url.search += '&ua=pc&formType=1&saveStatus=1&version=1';
 								if (${delay === 'receipt-wrong-query'}) url.searchParams.set('workId', '43');
 								const body = ${delay === 'receipt-wrong-body'} ? new URLSearchParams({workId: '43'}) : undefined;
 								top.workPop(() => fetch(url, { method: 'POST', body }).then(() => {
+									if (${delay === 'failed-query'}) return;
+									if (${delay === 'version-query'}) {
+										const next = top.document.getElementById('prevNextFocusNext');
+										next.hidden = true;
+										const marker = document.querySelector('.testTit_status');
+										setTimeout(() => marker.classList.add('testTit_status_complete'), 1800);
+										setTimeout(() => next.hidden = false, 2400);
+										return;
+									}
 									if (!${delay.startsWith(
 										'receipt-'
 									)}) document.querySelector('.testTit_status').classList.add('testTit_status_complete');
@@ -1844,10 +1866,30 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 					adapter.apply(quiz.pageRevision, item.questionId, item.fingerprint, { optionId: item.options[1].id }, true)
 				).resolves.toBe('applied');
 				const submitButton = page.frameLocator('#iframe').locator('.btnSubmit');
-				await submitButton.evaluate((button) => button.setAttribute('hidden', ''));
-				await expect(adapter.submit(token)).rejects.toMatchObject({ code: 'SUBMIT_NOT_READY' });
-				expect(await page.locator('html').getAttribute('data-submit-prompt')).toBeNull();
-				await submitButton.evaluate((button) => button.removeAttribute('hidden'));
+				if (!delay) {
+					await submitButton.evaluate((button) => button.setAttribute('hidden', ''));
+					await expect(adapter.submit(token)).rejects.toMatchObject({ code: 'SUBMIT_NOT_READY' });
+					expect(await page.locator('html').getAttribute('data-submit-prompt')).toBeNull();
+					await submitButton.evaluate((button) => button.removeAttribute('hidden'));
+				}
+				if (delay === 'dynamic') {
+					await submitButton.evaluate((button) => {
+						const save = document.createElement('button');
+						save.className = 'btnSave';
+						save.textContent = '暂时保存';
+						save.onclick = () => document.body.setAttribute('data-saved', 'yes');
+						button.replaceWith(save);
+						const pending = document.createElement('button');
+						pending.className = 'btnSubmit';
+						pending.disabled = true;
+						pending.textContent = '提交';
+						setTimeout(() => save.after(pending), 350);
+						setTimeout(() => {
+							button.setAttribute('onclick', '  btnBlueSubmit ();');
+							pending.replaceWith(button);
+						}, 900);
+					});
+				}
 				await expect(adapter.submit(token, AbortSignal.abort())).resolves.toBe('cancelled-before-click');
 				expect(await page.locator('html').getAttribute('data-submit-prompt')).toBeNull();
 				if (delay === 'open-cancel') {
@@ -1941,9 +1983,11 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 					expect(posts).toBe(0);
 					return;
 				}
-				if (delay === 'receipt-wrong-query' || delay === 'receipt-wrong-body') {
+				if (delay === 'receipt-wrong-query' || delay === 'receipt-wrong-body' || delay === 'failed-query') {
 					await expect(adapter.submit(token)).rejects.toMatchObject({ code: 'SUBMIT_UNKNOWN' });
 					await expect(adapter.verifySubmission(token)).resolves.toBe('pending');
+					await expect(adapter.advance(quiz.pageRevision)).rejects.toMatchObject({ code: 'PAGE_NOT_READY' });
+					expect(await page.locator('#iframe').getAttribute('src')).toBe('/lesson-1');
 					expect(posts).toBe(1);
 					const reopened = new ChaoxingPage(page, 'reopened', undefined, history());
 					const { page: again } = await reopened.extract();
@@ -1957,6 +2001,8 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 				await expect(adapter.submit(token)).resolves.toBe('confirmed');
 				await expect(adapter.submit(token)).resolves.toBe('confirmed');
 				expect(posts).toBe(1);
+				if (delay === 'dynamic')
+					expect(await page.frameLocator('#iframe').locator('body').getAttribute('data-saved')).toBeNull();
 				if (delay === 'receipt-match-query') {
 					await expect(adapter.advance(quiz.pageRevision)).rejects.toMatchObject({ code: 'PAGE_NOT_READY' });
 					await page.reload();
@@ -2044,6 +2090,8 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 				}
 				const next = await adapter.advance(quiz.pageRevision);
 				expect(next).toMatchObject({ state: 'advanced', taskScope: expect.any(String) });
+				expect(await page.locator('#iframe').getAttribute('src')).toBe('/lesson-2');
+				if (delay === 'dynamic' || delay === 'version-query') return;
 				const { page: empty } = await adapter.extract();
 				expect(next).toMatchObject({ taskScope: empty.taskScope });
 				if (delay === 'navigation') expect(await page.locator('html').getAttribute('data-next-requests')).toBe('1');

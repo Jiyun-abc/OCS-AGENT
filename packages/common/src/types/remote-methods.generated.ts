@@ -19,7 +19,15 @@ export declare const methods: {
         config: RunConfig;
         hasKey: boolean;
         hasDeepSeekKey: boolean;
-        lastConnection: Omit<import("@ocs-desktop/common").AnswerConnection, "codex"> | undefined;
+        lastConnection: {
+            config: RunConfig;
+            models: {
+                id: string;
+                name: string;
+                efforts: import("@ocs-desktop/common").ReasoningEffort[];
+                creditMultiplier?: number | undefined;
+            }[];
+        } | undefined;
     }>;
     answeringSetConfig: (config: RunConfig) => RunConfig;
     answeringHasOpenAIKey: () => Promise<boolean>;

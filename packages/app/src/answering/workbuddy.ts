@@ -4,7 +4,7 @@ import { promises as fs } from 'fs';
 import os from 'os';
 import path from 'path';
 import { createInterface } from 'readline';
-import { isRecord, WORKBUDDY_REASONING_EFFORTS } from '@ocs-desktop/common';
+import { isRecord, WORKBUDDY_REASONING_EFFORTS, workBuddyModelEfforts } from '@ocs-desktop/common';
 import type { ReasoningEffort, WorkBuddyModel } from '@ocs-desktop/common';
 import { AnsweringError } from './errors';
 import type { ModelUsage } from './errors';
@@ -386,7 +386,8 @@ export class WorkBuddyProvider extends StructuredAnswerProvider {
 		const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'ocs-workbuddy-'));
 		try {
 			const effort = prompt.effort;
-			if (effort) {
+			// 已知可用的档位直接交给 CLI，避免模型列表暂时缺项导致整批并发题被误拒。
+			if (effort && !workBuddyModelEfforts(prompt.model).includes(effort)) {
 				this.catalog ??= discoverModels(this.command, cwd).catch((error) => {
 					// 模型目录查询可能因瞬时失败被缓存成 rejected Promise，清掉后允许下次重试。
 					this.catalog = undefined;
@@ -395,8 +396,8 @@ export class WorkBuddyProvider extends StructuredAnswerProvider {
 				const model = (await this.catalog).find(({ id }) => id === prompt.model);
 				if (!model?.efforts.some((option) => option === effort))
 					throw new AnsweringError('WORKBUDDY_EFFORT_UNAVAILABLE');
-				if (signal.aborted) throw new AnsweringError('PROVIDER_TIMEOUT');
 			}
+			if (signal.aborted) throw new AnsweringError('PROVIDER_TIMEOUT');
 			const flags = [
 				'--print',
 				'--input-format',

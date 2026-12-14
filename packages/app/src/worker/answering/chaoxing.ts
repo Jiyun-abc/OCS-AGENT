@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'crypto';
-import type { BrowserContext, ElementHandle, Frame, Locator, Page, Request } from 'playwright-core';
+import type { BrowserContext, ElementHandle, Frame, Locator, Page, Request, Response } from 'playwright-core';
 import type {
 	AnswerErrorCode,
 	AnswerTab,
@@ -22,9 +22,13 @@ const questionRoots = `${leafQuestions}:visible`;
 const pendingTest = '.testTit_status:not(.testTit_status_complete):visible';
 const completedTest = '.testTit_status_complete:visible';
 const testStatus = `${pendingTest}, ${completedTest}`;
-const submitButton = '.btnSubmit[onclick^="btnBlueSubmit("]:visible';
-const workPopup = '#workpop:visible';
+const submitControl = ':is(.btnSubmit, .ZY_sub [onclick*="btnBlueSubmit"])';
+const submitButton = `${submitControl}:visible`;
+const workPopup = '#workpop:visible, #confirmSubWin:visible';
+const confirmControl = '#workpop #popok, #confirmSubWin .bluebtn[onclick*="submitCheckTimes"]';
 const courseCard = '#mainid iframe#iframe';
+const coursePager = ':is(#prevNextFocus, #mainid .pagination, #mainid .pager, #mainid nav[aria-label="分页"])';
+const pagerAction = ':is(button, a, [role="button"], .prev_next.next)';
 // 已知的非测验任务内容，沿用 OCS 脚本 searchJob 的页面信号。
 const nonAssessmentContent = ':is(#video, #audio, #img.imglook, .swiper-container, #hyperlink):visible';
 const nonAssessmentModules = new Set(['insertbook', 'insertdoc', 'insertflash', 'insertaudio', 'insertvideo']);
@@ -263,17 +267,55 @@ function withinFrame(frame: Frame, container: Frame) {
 function submissionConfirmation(control: Element | null): control is HTMLElement {
 	const view = control?.ownerDocument.defaultView;
 	if (!view || !(control instanceof view.HTMLElement) || !control.isConnected) return false;
-	const popup = control.closest('#workpop');
+	const popup = control.closest('#workpop, #confirmSubWin');
 	if (!popup?.getClientRects().length || !control.getClientRects().length) return false;
-	const messages = popup.querySelectorAll<HTMLElement>('#popcontent');
-	const buttons = popup.querySelectorAll('#popok');
+	const local = popup.id === 'confirmSubWin';
+	if (local && !/^\s*submitCheckTimes\s*\(\s*\)\s*;?\s*$/.test(control.getAttribute('onclick') ?? '')) return false;
+	const messages = popup.querySelectorAll<HTMLElement>(local ? '#tipContent' : '#popcontent');
+	const buttons = popup.querySelectorAll(local ? '.bluebtn' : '#popok');
 	return (
 		buttons.length === 1 &&
 		buttons[0] === control &&
 		messages.length === 1 &&
 		/^(确定|确认)提交[？?。！!]?$/u.test(messages[0].innerText.replace(/\s/g, '')) &&
-		/^(提交|确认|确定)$/u.test(control.innerText.trim())
+		/^(提交|确认|确定)$/u.test(control.innerText.replace(/\s/g, ''))
 	);
+}
+
+// 等待时只试点，不排队真实点击。每次从 locator 重新取得控件，兼容禁用期间的节点替换。
+async function readyControl(locator: Locator, deadline: number) {
+	const remaining = deadline - Date.now();
+	if (remaining <= 0 || (await locator.count()) !== 1) return;
+	const control = await locator.elementHandle({ timeout: Math.min(remaining, 300) }).catch(() => null);
+	if (!control) return;
+	try {
+		await control.click({ trial: true, timeout: Math.min(remaining, 450) });
+		if (
+			await control.evaluate(
+				(el) =>
+					!el.closest('[disabled], [aria-disabled="true"], [inert], .disabled') && getComputedStyle(el).opacity !== '0'
+			)
+		)
+			return control;
+	} catch {
+		// 尚被遮挡、动画未结束或节点已经更换。
+	}
+	await control.dispose().catch(() => {});
+}
+
+// 超星 version(form.action) 会追加客户端参数。原有参数必须完整保留，禁止变更测验编号或将暂存当成提交。
+function matchesSubmissionTarget(url: URL, target: URL) {
+	if (url.searchParams.getAll('saveStatus').some((status) => status !== '1')) return false;
+	if (url.href === target.href) return true;
+	if (url.origin !== target.origin || url.pathname !== target.pathname) return false;
+	const extras = new Set(['ua', 'formType', 'saveStatus', 'version']);
+	for (const key of new Set([...target.searchParams.keys(), ...url.searchParams.keys()])) {
+		const actual = url.searchParams.getAll(key);
+		if (extras.has(key) && !target.searchParams.has(key)) {
+			if (actual.length !== 1) return false;
+		} else if (JSON.stringify(actual) !== JSON.stringify(target.searchParams.getAll(key))) return false;
+	}
+	return true;
 }
 
 /**
@@ -1121,7 +1163,7 @@ export class ChaoxingPage {
 	private pageRevision = '';
 	private receipt?: SubmissionReceipt;
 	private course?: CoursePosition;
-	private navigation?: { prompted: boolean; clicked?: boolean };
+	private navigation?: { prompted: boolean; document: ElementHandle<Element> };
 	private emptyPage = false;
 
 	private readonly questions = new Map<string, CapturedQuestion>();
@@ -1133,7 +1175,7 @@ export class ChaoxingPage {
 		private readonly submissionHistory = new SubmissionHistory()
 	) {
 		const affectsQuestions = (frame: Frame) =>
-			[...this.questions.values()].some((question) => question.frame === frame);
+			this.receipt?.frame === frame || [...this.questions.values()].some((question) => question.frame === frame);
 		// 只有主文档导航或题目所在 frame 变化才使当前捕获/回执失效；广告等无关 iframe 活动不应打断答题。
 		page.on('framenavigated', (frame) => {
 			if (frame === page.mainFrame() || affectsQuestions(frame)) this.epoch++;
@@ -1275,6 +1317,7 @@ export class ChaoxingPage {
 	private async extractPage(capture: QuestionCapture): Promise<WorkerDetection> {
 		this.pageRevision = '';
 		this.course = undefined;
+		await this.navigation?.document.dispose().catch(() => {});
 		this.navigation = undefined;
 		this.emptyPage = false;
 		const oldReceipt = this.receipt;
@@ -1503,6 +1546,7 @@ export class ChaoxingPage {
 		const jobIds = completedCard && receipt.jobId ? new Set([receipt.jobId]) : undefined;
 		const originalAddress = assessmentAddress(receipt.frameUrl);
 		for (const frame of frames) {
+			if (new URL(frame.url()).origin !== new URL(receipt.frameUrl).origin) continue;
 			if ((await frame.locator(testStatus).count()) !== 1) continue;
 			if (completedCard && (!withinFrame(frame, completedCard) || !(await isCompletedTest(frame)))) continue;
 			const assessment = await frameAssessment(frame);
@@ -1542,7 +1586,7 @@ export class ChaoxingPage {
 		await oldMarker.dispose().catch(() => {});
 	}
 
-	// 只核验同一章节测验。人工查询可在核实身份后切换到重载的文档。
+	// 提交后答题框可能跳转到评分页，或在原文档替换状态节点。原始提交前始终禁止重绑。
 	async verifySubmission(token: string, allowRefresh = true, signal?: AbortSignal) {
 		if (signal?.aborted) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 		const receipt = this.receipt;
@@ -1551,10 +1595,17 @@ export class ChaoxingPage {
 		if (signal?.aborted) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 		const blocked = await this.getBlockedReason(frames);
 		if (blocked) throw new AnswerWorkerError(blocked);
-		if (!this.sameReceiptDocument(receipt)) {
+		const replaced =
+			allowRefresh &&
+			(receipt.jobId || receipt.assessment.identity) &&
+			!(await receipt.marker.evaluate((marker) => marker.isConnected).catch(() => false));
+		if (!this.sameReceiptDocument(receipt) || replaced) {
 			if (!allowRefresh) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 			if (signal?.aborted) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
-			await this.refreshReceipt(receipt, frames);
+			const course = await this.coursePosition();
+			const card = course && (await this.courseFrame(frames, course));
+			if (this.course && !card) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
+			await this.refreshReceipt(receipt, frames, card);
 			if (signal?.aborted) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 		}
 		if (!frames.includes(receipt.frame) || (await receipt.frame.locator(testStatus).count()) !== 1)
@@ -1739,16 +1790,28 @@ export class ChaoxingPage {
 		return target;
 	}
 
-	private async prepareSubmission(receipt: SubmissionReceipt) {
-		const frames = await this.answerFrames();
+	private async prepareSubmission(receipt: SubmissionReceipt, cancelled: () => boolean, deadline: number) {
 		const { frame } = receipt;
 		const button = frame.locator(submitButton);
-		if ((await button.count()) !== 1) throw new AnswerWorkerError('SUBMIT_NOT_READY');
-		for (const item of frames) {
-			if (await item.locator(workPopup).count()) throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		while (Date.now() < deadline && !cancelled()) {
+			if (!this.sameReceiptDocument(receipt)) throw new AnswerWorkerError('PAGE_STALE');
+			const trigger = await readyControl(button, deadline);
+			if (trigger) {
+				try {
+					const frames = await this.answerFrames();
+					for (const item of frames) {
+						if (await item.locator(workPopup).count()) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
+					}
+					const target = await this.validateSubmission(receipt, frames);
+					return { frame, frames, trigger, target };
+				} catch (error) {
+					await trigger.dispose().catch(() => {});
+					throw error;
+				}
+			}
+			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
-		const target = await this.validateSubmission(receipt, frames);
-		return { frame, frames, button, target };
+		if (!cancelled()) throw new AnswerWorkerError('SUBMIT_NOT_READY');
 	}
 
 	private async commitSubmission(
@@ -1802,12 +1865,12 @@ export class ChaoxingPage {
 						} catch {
 							return 'SUBMIT_CROSS_ORIGIN';
 						}
-						const control = popup.querySelector(`#popok[data-ocs-confirm="${input.marker}"]`);
+						const control = popup.querySelector(`[data-ocs-confirm="${input.marker}"]`);
 						const visible = (element: Element) => {
 							const { width, height } = element.getBoundingClientRect();
 							return width > 0 && height > 0 && getComputedStyle(element).visibility === 'visible';
 						};
-						const guard = '#captcha, .geetest_panel, .captcha-container, .yidun_popup';
+						const guard = '#captcha, .geetest_panel, .captcha-container, .yidun_popup, #verifyCodeWin';
 						if (
 							Array.from(document.querySelectorAll(guard)).some(visible) ||
 							Array.from(popup.querySelectorAll(guard)).some(visible)
@@ -1828,7 +1891,8 @@ export class ChaoxingPage {
 							!isConfirmation(control) ||
 							!visible(control) ||
 							control.matches(':disabled') ||
-							control.closest('[aria-disabled="true"], [inert]')
+							control.closest('[disabled], [aria-disabled="true"], [inert], .disabled') ||
+							getComputedStyle(control).pointerEvents === 'none'
 						)
 							return 'SUBMIT_NOT_READY';
 						if (Date.now() >= input.expiresAt) return 'cancelled';
@@ -1870,7 +1934,7 @@ export class ChaoxingPage {
 		if (cancelled()) return 'cancelled-before-click';
 		const receipt = this.receipt;
 		if (!receipt || receipt.token !== token) throw new AnswerWorkerError('PAGE_STALE');
-		const status = await this.verifySubmission(token, false).catch((error) => {
+		const status = await this.verifySubmission(token, !!receipt.attempted, signal).catch((error) => {
 			if (receipt.attempted) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 			if (error instanceof AnswerWorkerError && error.code !== 'SUBMIT_UNKNOWN') throw error;
 			throw new AnswerWorkerError('PAGE_STALE');
@@ -1885,13 +1949,14 @@ export class ChaoxingPage {
 			).some(Boolean)
 		)
 			throw new AnswerWorkerError('SUBMIT_UNKNOWN');
-		const { frame, frames, button, target } = await this.prepareSubmission(receipt).catch((error) => {
-			if (error instanceof AnswerWorkerError) throw error;
-			throw new AnswerWorkerError('SUBMIT_NOT_READY');
-		});
-		if (cancelled()) return 'cancelled-before-click';
-		const trigger = await button.elementHandle({ timeout: 1000 }).catch(() => undefined);
-		if (!trigger) throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		const prepared = await this.prepareSubmission(receipt, cancelled, Math.min(expiresAt, Date.now() + 5000)).catch(
+			(error) => {
+				if (error instanceof AnswerWorkerError) throw error;
+				throw new AnswerWorkerError('SUBMIT_NOT_READY');
+			}
+		);
+		if (!prepared) return 'cancelled-before-click';
+		const { frame, frames, trigger, target } = prepared;
 		const targetAddress = new URL(target);
 		targetAddress.hash = '';
 		const identity: [string, string] | undefined = receipt.assessment.identity
@@ -1911,7 +1976,7 @@ export class ChaoxingPage {
 			if (fromAssessment || (url.origin === targetAddress.origin && url.pathname === targetAddress.pathname)) {
 				observedPost = true;
 			}
-			if (!fromAssessment || request.url() !== targetAddress.href) return;
+			if (!fromAssessment || !matchesSubmissionTarget(url, targetAddress)) return;
 			let body: unknown;
 			try {
 				body = request.postDataJSON();
@@ -1925,6 +1990,24 @@ export class ChaoxingPage {
 			requests.set(request, !!identity && values.length > 0 && values.every((value) => value === identity[1]));
 		};
 
+		// 评分页可能在响应体可读之前就销毁旧文档。并行观察匹配的响应和平台完成标记。
+		let responseStatus: boolean | undefined;
+		const trackResponse = (response: Response) => {
+			if (!requests.has(response.request())) return;
+			// POST 后可重定向到评分页。重定向本身不代表成功或失败，继续核对完成标记。
+			if (response.status() >= 300 && response.status() < 400) return;
+			if (!response.ok()) {
+				responseStatus = false;
+				return;
+			}
+			if (!requests.get(response.request())) return;
+			response
+				.json()
+				.then((body: unknown) => {
+					if (isRecord(body) && typeof body.status === 'boolean') responseStatus = body.status;
+				})
+				.catch(() => {});
+		};
 		let confirm: ElementHandle<Element> | undefined;
 		let claimed = false;
 		let triggerMayHaveClicked = false;
@@ -1959,12 +2042,6 @@ export class ChaoxingPage {
 		};
 		this.page.on('request', trackRequest);
 		try {
-			try {
-				await trigger.click({ trial: true, timeout: 2000 });
-			} catch {
-				if (cancelled()) return 'cancelled-before-click';
-				throw new AnswerWorkerError('SUBMIT_NOT_READY');
-			}
 			if (cancelled()) return 'cancelled-before-click';
 			// 首次点击可能直接提交，必须先独占保留状态并监听 POST。
 			claimed = await this.submissionHistory.begin(receipt.attemptKey);
@@ -1973,8 +2050,12 @@ export class ChaoxingPage {
 			receipt.attempted = true;
 			triggerMayHaveClicked = true;
 			const opened = await trigger.evaluate(
-				(control, { deadline, action }) => {
+				(control, { deadline, action, selector }) => {
 					const forms = document.querySelectorAll<HTMLFormElement>('form#form1[method="post" i]');
+					const candidates = Array.from(document.querySelectorAll(selector)).filter(
+						(el) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible'
+					);
+					const handler = control.getAttribute('onclick');
 					if (
 						Date.now() >= deadline ||
 						forms.length !== 1 ||
@@ -1982,15 +2063,23 @@ export class ChaoxingPage {
 						!(control instanceof HTMLElement) ||
 						!control.isConnected ||
 						!control.getClientRects().length ||
-						!control.matches('.btnSubmit[onclick^="btnBlueSubmit("]') ||
+						candidates.length !== 1 ||
+						candidates[0] !== control ||
+						(handler
+							? !/^\s*(?:return\s+)?btnBlueSubmit\s*\(/.test(handler)
+							: !control.matches('.ZY_sub .btnSubmit:is(button[type="button"], [role="button"])')) ||
+						!/^提交(?:答案)?$/.test(
+							(control instanceof HTMLInputElement ? control.value : control.innerText).replace(/\s/g, '')
+						) ||
 						control.matches(':disabled') ||
-						control.closest('[aria-disabled="true"], [inert]')
+						control.closest('[disabled], [aria-disabled="true"], [inert], .disabled') ||
+						getComputedStyle(control).pointerEvents === 'none'
 					)
 						return false;
 					control.click();
 					return true;
 				},
-				{ deadline: expiresAt, action: target.href }
+				{ deadline: expiresAt, action: target.href, selector: submitControl }
 			);
 			if (!opened) {
 				triggerMayHaveClicked = false;
@@ -1998,68 +2087,62 @@ export class ChaoxingPage {
 				throw new AnswerWorkerError('SUBMIT_NOT_READY');
 			}
 
-			const deadline = Date.now() + 6000;
+			const deadline = Math.min(expiresAt, Date.now() + 6000);
 			while (Date.now() < deadline && !confirm) {
 				if (cancelled()) return 'cancelled';
-				const blocked = await this.getBlockedReason();
-				if (blocked || receipt.epoch !== this.epoch) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
+				const popupFrames = await this.answerFrames().catch(() => frames);
+				const blocked = await this.getBlockedReason(popupFrames);
+				if (blocked) throw new AnswerWorkerError(blocked);
+				if (observedPost || receipt.epoch !== this.epoch) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 				// 确认弹窗可能出现在点击后新建的 iframe 中，每轮重新解析可见 frame。
-				for (const item of await this.answerFrames().catch(() => frames)) {
+				let popupFound = false;
+				for (const item of popupFrames) {
 					const popup = item.locator(workPopup);
 					const count = await popup.count();
 					if (!count) continue;
-					if (count !== 1 || confirm) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
-					confirm = (await popup.locator('#popok:visible').elementHandle({ timeout: 1000 })) ?? undefined;
-					if (!confirm || !(await confirm.evaluate(submissionConfirmation)))
-						throw new AnswerWorkerError('SUBMIT_UNKNOWN');
+					if (count !== 1 || popupFound) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
+					popupFound = true;
+					const candidate = await readyControl(item.locator(confirmControl).filter({ visible: true }), deadline);
+					if (candidate && (await candidate.evaluate(submissionConfirmation).catch(() => false))) confirm = candidate;
+					else await candidate?.dispose().catch(() => {});
 				}
 				if (!confirm) await new Promise((resolve) => setTimeout(resolve, 100));
 			}
 			if (cancelled()) return 'cancelled';
-			if (!confirm || receipt.epoch !== this.epoch) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
-			try {
-				// 稳定、可点等待期间只执行试点，取消时没有真实点击排队。
-				await confirm.click({ trial: true, timeout: 2000 });
-			} catch {
-				if (cancelled()) return 'cancelled';
-				throw new AnswerWorkerError('SUBMIT_NOT_READY');
-			}
-			if (cancelled()) return 'cancelled';
+			if (receipt.epoch !== this.epoch) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
+			if (!confirm) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
 			const currentTarget = await this.validateSubmission(receipt, await this.answerFrames()).catch((error) => {
 				if (error instanceof AnswerWorkerError) throw error;
 				throw new AnswerWorkerError('SUBMIT_NOT_READY');
 			});
 			if (target.href !== currentTarget.href) throw new AnswerWorkerError('SUBMIT_NOT_READY');
 			if (cancelled()) return 'cancelled';
-			const response = this.page
-				.waitForResponse((candidate) => requests.has(candidate.request()), { timeout: 8000 })
-				.catch(() => undefined);
+			this.page.on('response', trackResponse);
 			const result = await this.commitSubmission(receipt, confirm, target, cancelled, expiresAt, () => {
 				if (observedPost) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 				finalClickMayHaveRun = true;
+			}).catch((error) => {
+				// 确认点击触发同步导航时，evaluate 可能来不及返回。只查回执，不再点击。
+				if (finalClickMayHaveRun && (observedPost || !this.sameReceiptDocument(receipt))) return 'clicked' as const;
+				throw error;
 			});
 			if (result !== 'clicked') {
 				finalClickMayHaveRun = false;
 				if (result === 'cancelled') return 'cancelled';
 				throw new AnswerWorkerError(result);
 			}
-			const reply = await response;
-			const body: unknown =
-				reply?.ok() && requests.get(reply.request()) ? await reply.json().catch(() => undefined) : undefined;
-			if (isRecord(body) && body.status === true) {
-				await this.submissionHistory.confirm(receipt.attemptKey);
-				receipt.confirmed = true;
-				receipt.confirmedFromHistoryOrResponse = true;
-				return 'confirmed';
-			}
-			await frame
-				.locator(completedTest)
-				.first()
-				.waitFor({ state: 'visible', timeout: 1200 })
-				.catch(() => {});
-			if ((await this.verifySubmission(token, false).catch(() => 'pending')) === 'confirmed') {
-				receipt.confirmed = true;
-				return 'confirmed';
+			const verifyBy = Math.min(expiresAt, Date.now() + 8500);
+			while (!cancelled() && Date.now() < verifyBy) {
+				if (responseStatus === false || this.page.isClosed()) break;
+				if (responseStatus === true) {
+					await this.submissionHistory.confirm(receipt.attemptKey);
+					receipt.confirmed = true;
+					receipt.confirmedFromHistoryOrResponse = true;
+					return 'confirmed';
+				}
+				if ((await this.verifySubmission(token, true, signal).catch(() => 'pending')) === 'confirmed')
+					return 'confirmed';
+				await new Promise((resolve) => setTimeout(resolve, 180));
 			}
 			throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 		} catch (error) {
@@ -2077,15 +2160,13 @@ export class ChaoxingPage {
 				// 失败在最终点击之前时，关闭本次打开的确认弹窗，避免下次提交被残留 #workpop 挡住。
 				// 跨域弹窗需要用户手动点击，不能自动隐藏。
 				if (confirm && !finalClickMayHaveRun && !observedPost && !crossOriginPrompt) {
-					const popupFrame = await confirm.ownerFrame().catch(() => null);
-					await popupFrame
-						?.evaluate(() => {
-							const popup = document.querySelector<HTMLElement>('#workpop');
-							if (!popup) return;
-							popup.setAttribute('hidden', '');
-							popup
-								.querySelectorAll('[data-ocs-confirm]')
-								.forEach((element) => element.removeAttribute('data-ocs-confirm'));
+					await confirm
+						.evaluate((control) => {
+							const popup = control.closest<HTMLElement>('#workpop, #confirmSubWin');
+							if (!control.isConnected || !popup) return;
+							// 平台用 jQuery.show() 重开弹窗，不能留下它不会移除的 hidden 属性。
+							if (popup.style.display || popup.classList.contains('maskDiv')) popup.style.display = 'none';
+							else popup.hidden = true;
 						})
 						.catch(() => {});
 				}
@@ -2094,17 +2175,13 @@ export class ChaoxingPage {
 				await releaseClaim();
 			} finally {
 				this.page.off('request', trackRequest);
+				this.page.off('response', trackResponse);
 			}
 		}
 	}
 
 	private async recheckCompletedReceipt(receipt: SubmissionReceipt, card: Frame, frames: Frame[]) {
 		if (frames.includes(receipt.frame) && this.sameReceiptDocument(receipt)) {
-			await receipt.frame
-				.locator(completedTest)
-				.first()
-				.waitFor({ state: 'visible', timeout: 1200 })
-				.catch(() => {});
 			const completed = await receipt.marker
 				.evaluate((marker) => marker.isConnected && marker.classList.contains('testTit_status_complete'))
 				.catch(() => false);
@@ -2117,8 +2194,92 @@ export class ChaoxingPage {
 		});
 	}
 
+	private async nextControl() {
+		const primary = this.page.locator('#prevNextFocusNext:visible');
+		if (await primary.count()) return primary;
+		// 仅在课程分页区查找，避免误点题内翻页、目录或隐藏的跳转确认按钮。
+		const pager = this.page.locator(`${coursePager}:visible`);
+		const actions = pager.locator(`${pagerAction}:visible`);
+		const named = actions
+			.filter({ hasText: /^\s*下一(?:节|页|章)\s*[>›»]?\s*$/u })
+			.or(pager.locator(':is([rel="next"], [aria-label="下一页"], [aria-label="下一节"]):visible'));
+		if (await named.count()) return named;
+		const active = pager.locator(':is([aria-current="page"], .active, .current):visible');
+		if ((await active.count()) === 1) {
+			const number = (await active.innerText({ timeout: 300 })).trim();
+			if (/^\d{1,6}$/.test(number)) {
+				const adjacent = actions.filter({ hasText: new RegExp(`^\\s*${Number(number) + 1}\\s*$`) });
+				if (await adjacent.count()) return adjacent;
+			}
+		}
+		return this.page.locator('#prev_tab .prev_ul li.active + li[cardid]:visible');
+	}
+
+	private async paginationEnd(disabled: boolean) {
+		return this.page.evaluate(
+			({ selector, disabled }) => {
+				if (document.readyState !== 'complete' || document.querySelector('#mainid[aria-busy="true"]')) return 'unknown';
+				if (document.querySelector('#prev_tab .prev_ul li.active ~ li')) return 'more';
+				const chapters = Array.from(
+					document.querySelectorAll('#coursetree .posCatalog_select, #coursetree .posCatalog_active')
+				);
+				const current = chapters.findIndex((el) => el.classList.contains('posCatalog_active'));
+				if (current >= 0 && current < chapters.length - 1) return 'more';
+				let terminal = disabled || current >= 0 || !!document.querySelector('#prevNextFocusPrev');
+				for (const pager of document.querySelectorAll(selector)) {
+					if (pager.closest('[aria-busy="true"]')) return 'unknown';
+					if (!pager.getClientRects().length) continue;
+					const active = pager.querySelector<HTMLElement>('[aria-current="page"], .active, .current');
+					const number = Number(active?.innerText);
+					const buttons = Array.from(pager.querySelectorAll<HTMLElement>('button, a, [role="button"]'));
+					if (number > 0 && buttons.some((el) => Number(el.innerText) > number)) return 'more';
+					if (number > 0 || buttons.some((el) => /^上一[页节章]$/.test(el.innerText.trim()))) terminal = true;
+				}
+				return terminal ? 'end' : 'unknown';
+			},
+			{ selector: coursePager, disabled }
+		);
+	}
+
+	private async loadedCourse(position: CoursePosition, previous: CoursePosition, oldDocument: ElementHandle<Element>) {
+		const frames = await this.answerFrames();
+		const card = await this.courseFrame(frames, position);
+		if (!card || !(await card.evaluate(() => document.readyState === 'complete' && !!document.body))) return false;
+		// 章节编号可能先变，旧卡仍留在页面。复用相同地址时也必须看到新文档。
+		if (
+			position.cardUrl === previous.cardUrl &&
+			(await oldDocument.evaluate((el) => el.isConnected).catch(() => false))
+		)
+			return false;
+		const content = frames.filter((frame) => withinFrame(frame, card));
+		for (const frame of content) {
+			if ((await frame.locator(pendingTest).count()) && (await frame.locator(questionRoots).count())) return true;
+		}
+		return this.canAdvanceWithoutQuestions(frames, position);
+	}
+
 	async advance(revision: string, signal?: AbortSignal, expiresAt = Infinity) {
 		const cancelled = () => signal?.aborted || Date.now() >= expiresAt;
+		// 成功回执常早于测验 iframe 刷新、附件清单和下一节按钮。只重试点击前的只读检查。
+		const readyBy = Math.min(expiresAt, Date.now() + 4500);
+		while (!cancelled()) {
+			try {
+				return await this.advanceOnce(revision, cancelled, readyBy);
+			} catch (error) {
+				if (
+					this.navigation ||
+					(!this.receipt?.confirmed && !this.emptyPage) ||
+					Date.now() >= readyBy ||
+					(error instanceof AnswerWorkerError ? error.code !== 'PAGE_NOT_READY' : this.page.isClosed())
+				)
+					throw error;
+				await new Promise((resolve) => setTimeout(resolve, 150));
+			}
+		}
+		return 'cancelled' as const;
+	}
+
+	private async advanceOnce(revision: string, cancelled: () => boolean, readyBy: number) {
 		if (cancelled()) return 'cancelled' as const;
 		const confirmed = this.receipt?.confirmed ? this.receipt : undefined;
 		if (revision !== this.pageRevision || (!this.navigation && !confirmed && this.capturedEpoch !== this.epoch)) {
@@ -2144,17 +2305,6 @@ export class ChaoxingPage {
 		}
 		const current = await this.coursePosition();
 		if (current && current.id !== previous.id) throw new AnswerWorkerError('PAGE_STALE');
-		// 上次 advance 在点击前被暂停：恢复时若位置未变化，允许重新发起点击。
-		// 已经发出过 next.click（clicked=true）时必须继续等待/点击“继续”，避免重复切换任务点。
-		if (
-			this.navigation &&
-			!this.navigation.clicked &&
-			current &&
-			current.position === previous.position &&
-			current.cardUrl === previous.cardUrl
-		) {
-			this.navigation = undefined;
-		}
 		if (!this.navigation) {
 			if (!current) throw new AnswerWorkerError('PAGE_NOT_READY');
 			if (current.position !== previous.position || (!confirmed && current.cardUrl !== previous.cardUrl))
@@ -2178,35 +2328,74 @@ export class ChaoxingPage {
 				if (!(await this.canAdvanceWithoutQuestions(frames, current))) throw new AnswerWorkerError('PAGE_NOT_READY');
 			}
 			previous = this.course = current;
-			const next = this.page.locator('#prevNextFocusNext:not([aria-disabled="true"]):visible');
-			if (!(await next.count())) {
-				const remaining = this.page.locator(
-					'#prev_tab .prev_ul li.active ~ li, #coursetree .posCatalog_active ~ .posCatalog_select, #coursetree li:has(> .posCatalog_active) ~ li .posCatalog_select'
-				);
-				if (await remaining.count()) throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
+			const next = await this.nextControl();
+			const count = await next.count();
+			if (count > 1) throw new AnswerWorkerError('PAGE_NOT_READY');
+			const disabled =
+				count === 1 &&
+				(await next.evaluate(
+					(el) => el.matches(':disabled') || !!el.closest('[disabled], [aria-disabled="true"], [inert], .disabled'),
+					undefined,
+					{ timeout: 300 }
+				));
+			if (!count || disabled) {
+				if (Date.now() < readyBy) throw new AnswerWorkerError('PAGE_NOT_READY');
+				const end = await this.paginationEnd(disabled);
+				if (end === 'more') throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
+				if (end !== 'end') throw new AnswerWorkerError('PAGE_NOT_READY');
 				return 'end' as const;
 			}
-			const beforeClick = await this.coursePosition();
-			if (cancelled()) return 'cancelled' as const;
-			if (beforeClick && (beforeClick.id !== current.id || beforeClick.position !== current.position))
-				throw new AnswerWorkerError('PAGE_STALE');
-			if (epoch !== this.epoch || beforeClick?.cardUrl !== current.cardUrl)
-				throw new AnswerWorkerError(confirmed ? 'PAGE_NOT_READY' : 'PAGE_STALE');
-			const navigation = { prompted: false, clicked: false };
-			this.navigation = navigation;
-			await next.click({ timeout: 3000 });
-			navigation.clicked = true;
+			const ready = await readyControl(next, Date.now() + 500);
+			if (!ready) throw new AnswerWorkerError('PAGE_NOT_READY');
+			try {
+				if (await ready.evaluate((el) => !!el.closest('[aria-busy="true"]')))
+					throw new AnswerWorkerError('PAGE_NOT_READY');
+				const beforeClick = await this.coursePosition();
+				if (beforeClick && (beforeClick.id !== current.id || beforeClick.position !== current.position))
+					throw new AnswerWorkerError('PAGE_STALE');
+				if (epoch !== this.epoch || beforeClick?.cardUrl !== current.cardUrl)
+					throw new AnswerWorkerError('PAGE_NOT_READY');
+				const document = await card.locator('html').elementHandle({ timeout: 500 });
+				if (!document) throw new AnswerWorkerError('PAGE_NOT_READY');
+				if (cancelled()) {
+					await document.dispose().catch(() => {});
+					return 'cancelled' as const;
+				}
+				// 发出点击前即保留导航状态。中途暂停或执行上下文消失时只核对目标，不重发点击。
+				this.navigation = { prompted: false, document };
+				await ready.click({ timeout: 1000 }).catch(() => {
+					throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
+				});
+			} finally {
+				await ready.dispose().catch(() => {});
+			}
 		}
+		const navigation = this.navigation;
+		if (!navigation) throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
 		const deadline = Date.now() + 12000;
 		while (Date.now() < deadline) {
-			const blocked = await this.getBlockedReason();
+			if (cancelled()) return 'cancelled' as const;
+			// 切换章节的瞬间旧 iframe 可能已销毁。等新文档稳定，不能再次发起翻页。
+			const state = await Promise.all([this.getBlockedReason(), this.coursePosition()]).catch(() => undefined);
+			if (!state) {
+				if (this.page.isClosed()) throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
+				await new Promise((resolve) => setTimeout(resolve, 150));
+				continue;
+			}
+			const [blocked, position] = state;
 			if (blocked) throw new AnswerWorkerError(blocked);
-			const position = await this.coursePosition();
 			if (position && position.id !== previous.id) throw new AnswerWorkerError('PAGE_STALE');
-			if (position && position.position !== previous.position && position.cardUrl !== previous.cardUrl) {
-				const loaded = (await this.answerFrames()).find((frame) => frame.url() === position.cardUrl);
-				if (loaded && (await loaded.locator('body').count())) {
+			if (position && position.position !== previous.position) {
+				const loaded = await this.loadedCourse(position, previous, navigation.document).catch(() => false);
+				const stable = loaded && (await this.coursePosition().catch(() => undefined));
+				if (
+					stable &&
+					stable.id === previous.id &&
+					stable.position === position.position &&
+					stable.cardUrl === position.cardUrl
+				) {
 					this.pageRevision = '';
+					await navigation.document.dispose().catch(() => {});
 					this.navigation = undefined;
 					return { state: 'advanced' as const, taskScope: hash(assessmentScope(this.page.url(), position)) };
 				}
@@ -2214,14 +2403,21 @@ export class ChaoxingPage {
 			if (cancelled()) return 'cancelled' as const;
 			const proceed = this.page.locator('.jobFinishTip:visible .nextChapter:visible');
 			if (
-				!this.navigation.prompted &&
+				!navigation.prompted &&
 				position?.position === previous.position &&
 				position.cardUrl === previous.cardUrl &&
 				(await proceed.count()) === 1
 			) {
-				if (cancelled()) return 'cancelled' as const;
-				this.navigation.prompted = true;
-				await proceed.click({ timeout: 2000 });
+				const control = await readyControl(proceed, deadline);
+				if (control) {
+					try {
+						if (cancelled()) return 'cancelled' as const;
+						navigation.prompted = true;
+						await control.click({ timeout: 1000 });
+					} finally {
+						await control.dispose().catch(() => {});
+					}
+				}
 			}
 			await new Promise((resolve) => setTimeout(resolve, 150));
 		}

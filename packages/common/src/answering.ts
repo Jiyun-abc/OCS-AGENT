@@ -26,6 +26,15 @@ export interface WorkBuddyModel {
 	creditMultiplier?: number;
 }
 
+// CLI 启动时的模型目录可能暂缺免积分版或其强度信息，但该模型支持直接指定 high。
+export function workBuddyModelEfforts(
+	id: string,
+	reported: readonly ReasoningEffort[] = []
+): readonly ReasoningEffort[] {
+	if (id === 'hy4flash-free' && !reported.includes('high')) return [...reported, 'high'];
+	return reported;
+}
+
 export function workBuddyModelLabel(id: string, name: string, creditMultiplier?: number) {
 	if (id !== 'hy4flash' && id !== 'hy4flash-free') return name;
 	const free = creditMultiplier === undefined ? id === 'hy4flash-free' : creditMultiplier === 0;
@@ -179,6 +188,7 @@ export type AnswerErrorCode =
 	| 'SUBMIT_MULTIPLE_ASSESSMENTS'
 	| 'SUBMIT_MANUAL_REQUIRED'
 	| 'SUBMIT_NOT_READY'
+	| 'SUBMIT_CONFIRM_NOT_READY'
 	| 'SUBMIT_UNKNOWN'
 	| 'NAVIGATION_UNCONFIRMED'
 	| 'WORKER_UNAVAILABLE';
@@ -196,6 +206,11 @@ export interface RunConfig {
 	submitPolicy: SubmitPolicy;
 	reviewMode: ReviewMode;
 	manualReview: boolean;
+	listeningManualReview: boolean;
+	listeningSubmitPolicy: SubmitPolicy;
+	// 旧配置缺少独立设置标记，按听力值与全局值是否不同判断。
+	independentListeningReview?: boolean;
+	independentListeningSubmit?: boolean;
 	reviewRounds: number;
 	allowSameProviderReview: boolean;
 	onBlocked: BlockedAction;
@@ -222,6 +237,8 @@ export const DEFAULT_ANSWERING_CONFIG: Readonly<RunConfig> = {
 	submitPolicy: 'manual',
 	reviewMode: 'verify',
 	manualReview: false,
+	listeningManualReview: true,
+	listeningSubmitPolicy: 'manual',
 	reviewRounds: 0,
 	allowSameProviderReview: false,
 	onBlocked: 'stay',
@@ -631,7 +648,15 @@ export function parseAnswerEnvelope(question: QuestionSnapshot, value: unknown):
 
 export function validRunConfig(value: unknown): value is RunConfig {
 	if (!isRecord(value)) return false;
-	const { reasoningEffort, reviewerReasoningEffort, codexConcurrency, workBuddyConcurrency, ...base } = value;
+	const {
+		reasoningEffort,
+		reviewerReasoningEffort,
+		codexConcurrency,
+		workBuddyConcurrency,
+		independentListeningReview,
+		independentListeningSubmit,
+		...base
+	} = value;
 	if (!hasKeys(base, Object.keys(DEFAULT_ANSWERING_CONFIG))) return false;
 	const model = (id: unknown): id is string => typeof id === 'string' && /^[\w.:/-]{0,150}$/.test(id);
 	const validConcurrency = (count: unknown, max: number) =>
@@ -658,6 +683,10 @@ export function validRunConfig(value: unknown): value is RunConfig {
 		(reviewerReasoningEffort === undefined ||
 			effortsFor(value.reviewerModelId || value.modelId).some((effort) => effort === reviewerReasoningEffort)) &&
 		typeof value.manualReview === 'boolean' &&
+		(independentListeningReview === undefined || typeof independentListeningReview === 'boolean') &&
+		(independentListeningSubmit === undefined || typeof independentListeningSubmit === 'boolean') &&
+		typeof value.listeningManualReview === 'boolean' &&
+		(value.listeningSubmitPolicy === 'manual' || value.listeningSubmitPolicy === 'auto') &&
 		typeof value.allowSameProviderReview === 'boolean' &&
 		typeof value.preserveAnswers === 'boolean' &&
 		typeof value.reviewRounds === 'number' &&

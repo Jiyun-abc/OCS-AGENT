@@ -3,7 +3,7 @@
 > 本文档面向后续维护者，覆盖本社区版相对上游 OCS Desktop 3.11.1 的全部改动，以及本次审查、隐私加固和公开发布整理的内容。
 >
 > - 上游基线：`ocsjs/ocs-desktop` 3.11.1，提交 `a112afc7a0a0f8a9a5040e38366e1b548f5392e9`
-> - 社区版版本：`3.11.1-community.6`
+> - 社区版版本：`3.11.1-community.7`
 > - 原交接快照（`6747553`）相对上游：77 个文件（40 新增 / 31 修改 / 6 删除），+13,970 / -827 行。统计包含本交接文档，忽略行尾格式差异。
 > - 社区版使用独立的 Git 历史。安装包、构建缓存和用户运行数据存放在 Git 跟踪范围之外。
 
@@ -29,12 +29,12 @@
 
 ## 2. 功能总览
 
-社区版在保留上游浏览器分身、脚本管理、拓展管理、下载、更新等能力的基础上，新增了面向超星章节练习的 Agent 自动答题：
+社区版在保留上游浏览器分身、脚本管理、拓展管理、下载等能力的基础上，新增了面向超星章节练习的 Agent 自动答题：
 
-- 四种智能体：Codex（ChatGPT 登录额度）、WorkBuddy（订阅积分）、TRAE（企业旗舰版 CLI 2.0）、OpenAI API（API Key）。
+- 五种智能体：Codex（ChatGPT 登录额度）、WorkBuddy（订阅积分）、TRAE（企业旗舰版 CLI 2.0）、OpenAI API 和 DeepSeek API（分别使用 API Key）。
 - 专用浏览器：独立的 Chromium profile，与普通浏览器分身隔离；首次启动自动下载内置 Chrome for Testing 137。
 - 题目覆盖：单选、多选、判断、普通文本填空、UEditor 富文本主观题、连线题、阅读理解、听力题。
-- 运行能力：页面/任务点识别、题目提取、并发作答、复核、逐题人工审核、手动/自动提交、提交回执、下一任务点导航、暂停/恢复/停止。
+- 运行能力：页面/任务点识别、题目提取、并发作答、复核、全局审核与提交、听力独立设置、手动/自动提交、提交回执、下一任务点导航、暂停/恢复/停止。
 - 安全与隐私：所有 Provider 使用使用者自己的账号或 Key；Key 使用系统凭证加密；诊断导出脱敏；不包含作者账号或登录态。
 
 ---
@@ -78,6 +78,7 @@
 
 | 文件                                     | 职责                                                                                                                                                            |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components/browsers/AnsweringPolicySettings.vue` | 全局审核与提交、听力回填和提交方式、保存设置。 |
 | `components/browsers/AnsweringPanel.vue` | 答题面板：专用浏览器、标签页、Provider 选择与一键连接、模型/思考强度、并发、复核、人工审核、授权勾选、开始/暂停/恢复/停止、用量、人工审核与冲突处理、诊断导出。 |
 | `components/AgentAnsweringGuide.vue`     | 5 步内置教程弹窗，使用 5 张界面截图。                                                                                                                           |
 | `assets/img/agent-guide/*.png`           | 教程截图，仅包含软件界面，不含账号、头像、学校或课程信息。                                                                                                      |
@@ -99,7 +100,7 @@
 | `packages/common/src/types.ts`                          | `AppStore.answering`、`answering-run` 事件、答题类型导出。                   |
 | `packages/common/src/types/remote-methods.generated.ts` | 生成契约同步答题 IPC 与更新检查返回类型。                                    |
 | `packages/app/electron.builder.json`                    | appId/productName/产物名改为社区版；`publish: null` 关闭内置自动更新源。     |
-| `packages/app/package.json`、`package.json`             | 版本改为 `3.11.1-community.5`；Linux desktopName 改为社区版。                |
+| `packages/app/package.json`、`package.json`             | 根目录与应用版本同步；Linux desktopName 改为社区版。                |
 | `packages/app/src/tasks/appimage.desktop.ts`            | Linux AppImage 桌面条目、图标、StartupWMClass 改为社区版。                   |
 | `packages/app/src/tasks/updater.ts`                     | 无 `app-update.yml` 的构建跳过自动更新，避免社区包被上游更新覆盖。           |
 
@@ -338,24 +339,9 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 
 ### 7.5 发布到 GitHub
 
-1. 当前仓库地址：<https://github.com/Jiyun-abc/OCS-AGENT>。
-2. 在本仓库执行：
+核对 [OCS-AGENT](https://github.com/Jiyun-abc/OCS-AGENT) 的已有版本，同步根目录和应用的版本号，更新 README、社区更新日志与 RELEASE_NOTES.md。完成测试后推送 main 及对应的 `v<版本号>` 标签。
 
-```bash
-git remote add origin https://github.com/Jiyun-abc/OCS-AGENT.git
-git push -u origin main
-```
-
-3. 本仓库初始提交作者为 `OCS Desktop Community <community@users.noreply.github.com>`。如需改为自己的 GitHub 身份：
-
-```bash
-git config user.name "<GitHub 用户名>"
-git config user.email "<GitHub noreply 邮箱>"
-git commit --amend --reset-author --no-edit
-```
-
-4. 仓库包含 `.github/workflows/release.yml`：推送 `v*` tag 或手动触发时，在 `windows-latest` 上安装 Node.js、pnpm、uv，执行 `pnpm build`，由 `win-sign.js` 根据 Secrets 决定是否签名，然后生成 `SHA256SUMS.txt`、创建 build provenance attestation，并把 exe/zip/校验文件上传到 GitHub Release。
-5. 不要上传 `builder-debug.yml` 或整个 `releases/` 目录；工作流只上传 `releases/*.exe`、`releases/*.zip` 和 `releases/SHA256SUMS.txt`。
+`.github/workflows/release.yml` 校验标签与两个版本文件，归档该提交的完整源码，在 Windows x64 构建安装包和便携包，并上传三个文件及 `SHA256SUMS.txt`。手动触发时选择已有标签。构建调试文件和解包目录不发布。
 
 ### 7.6 代码签名
 
@@ -372,7 +358,7 @@ git commit --amend --reset-author --no-edit
 - `.github/workflows/release.yml` 会把这些 Secrets 注入构建步骤；配置后无需改代码。
 - 仓库中不包含任何签名凭据或私钥。
 - 2026-12-09 SignPath Foundation 申请未通过，原因是项目公开知名度、社区采用和外部背书不足；当前 Release 为未签名版本。
-- 后续 Release 会附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation；当前版本可用 SHA256 校验完整性。
+- 当前 Release 附带 `SHA256SUMS.txt` 和 GitHub Actions build provenance attestation；当前版本可用 SHA256 校验完整性。
 - SignPath 申请文案见 [docs/signpath-application.md](docs/signpath-application.md)。
 - 代码签名策略见 [docs/code-signing-policy.md](docs/code-signing-policy.md)。
 

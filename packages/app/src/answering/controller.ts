@@ -84,6 +84,7 @@ type ActiveRun = {
 	courseId?: string;
 	taskId?: string;
 	taskScope?: string;
+	visited: Map<string, Set<string>>;
 	resolve?: (decision: ReviewDecision) => void;
 };
 
@@ -124,6 +125,7 @@ function transition(run: ActiveRun, state: RunState, reason?: AnswerErrorCode, p
 		run.submissionRevision = undefined;
 		run.nextRevision = undefined;
 		run.handled.clear();
+		run.visited.clear();
 	}
 	publish(run);
 	const date = new Date(data.updatedAt).toISOString();
@@ -348,7 +350,7 @@ async function applyPreparedAnswer(
 	let candidate: AnswerValue | undefined = initial.answer;
 	const gate = { pageRevision, ...prepared };
 	const conflict = reviews.some(({ verdict }) => verdict !== 'agree');
-	const manualReview = run.config.manualReview || (!!question.listening && !conflict);
+	const manualReview = question.listening ? run.config.listeningManualReview : run.config.manualReview;
 	if (report && (conflict || manualReview)) report.state = 'AWAITING_MANUAL_REVIEW';
 	if (conflict) {
 		candidate = choose(run, await reviewGate(run, 'BLOCKED_MANUAL', { ...gate, candidate }), candidate);
@@ -508,10 +510,22 @@ async function executePage(run: ActiveRun) {
 	) {
 		throw new AnsweringError('PAGE_STALE');
 	}
+	// 同一卡片允许先后加载不同测验。翻页后再次探测到同一份内容时禁止重新作答。
+	const tasks = run.visited.get(account.page.taskScope) ?? new Set<string>();
+	if (!run.taskId && tasks.has(account.page.taskId)) {
+		transition(run, 'PARTIALLY_COMPLETED', 'NAVIGATION_UNCONFIRMED');
+		return;
+	}
+	tasks.add(account.page.taskId);
+	run.visited.set(account.page.taskScope, tasks);
 	run.courseId ??= account.page.courseId;
 	run.taskId = account.page.taskId;
 	run.taskScope = account.page.taskScope;
-	if (account.page.multiplePendingAssessments && run.config.submitPolicy === 'auto') {
+	// 一份测验只有一次提交，混合题型按听力测验设置处理。翻页后重新判定。
+	data.submitPolicy = account.page.questions.some((question) => question.listening)
+		? run.config.listeningSubmitPolicy
+		: run.config.submitPolicy;
+	if (account.page.multiplePendingAssessments && data.submitPolicy === 'auto') {
 		transition(run, data.pageNumber > 1 ? 'PARTIALLY_COMPLETED' : 'FAILED', 'SUBMIT_MULTIPLE_ASSESSMENTS');
 		return;
 	}
@@ -535,7 +549,7 @@ async function executePage(run: ActiveRun) {
 		}
 	}
 	if (!account.page.questions.length && data.summary.total === 0) {
-		if (run.config.submitPolicy === 'auto') run.nextRevision = account.page.pageRevision;
+		if (data.submitPolicy === 'auto') run.nextRevision = account.page.pageRevision;
 		else transition(run, 'COMPLETED');
 		return;
 	}
@@ -555,7 +569,6 @@ async function executePage(run: ActiveRun) {
 	}
 	const pending = account.page.questions.filter(({ fingerprint }) => !run.handled.has(fingerprint));
 	data.summary.total = Math.max(data.summary.total, run.handled.size + pending.length);
-	const listeningPage = account.page.questions.some((question) => !!question.listening);
 	const transcripts = new Map<string, { text: string } | { reason: AnswerErrorCode }>();
 	let listeningFailure: AnswerErrorCode | undefined;
 	for (const question of pending) {
@@ -579,7 +592,7 @@ async function executePage(run: ActiveRun) {
 				ensureActive(run);
 				const reason = error instanceof AnsweringError ? error.code : 'LISTENING_TRANSCRIPTION_FAILED';
 				// 单题音频不可用或本机转写环境缺失时只降级该音频，继续作答同页其余题目；
-				// 听力题会进入人工提交分支并给出对应原因。
+				// 转写失败时必须人工处理，不能自动提交。
 				const degraded =
 					reason === 'QUESTION_AUDIO_UNAVAILABLE' ||
 					reason === 'LISTENING_TRANSCRIPTION_FAILED' ||
@@ -613,7 +626,7 @@ async function executePage(run: ActiveRun) {
 		run.submissionRevision = account.page.pageRevision;
 		data.currentQuestion = undefined;
 		data.submission = 'pending';
-		if (run.config.submitPolicy === 'manual' || listeningPage || needsManualCompletion) {
+		if (data.submitPolicy === 'manual' || needsManualCompletion || listeningFailure) {
 			transition(run, 'AWAITING_SUBMIT', manualReason);
 			return;
 		}
@@ -640,6 +653,7 @@ async function executePage(run: ActiveRun) {
 				code === 'SUBMIT_ANSWER_CHANGED' ||
 				code === 'SUBMIT_MULTIPLE_ASSESSMENTS' ||
 				code === 'SUBMIT_NOT_READY' ||
+				code === 'SUBMIT_CONFIRM_NOT_READY' ||
 				code === 'PLATFORM_MANUAL_REQUIRED' ||
 				code === 'PLATFORM_UNSUPPORTED';
 			const reason = rejected || code === 'SUBMIT_CROSS_ORIGIN' ? code : 'SUBMIT_UNKNOWN';
@@ -656,7 +670,7 @@ async function executePage(run: ActiveRun) {
 		ensureActive(run);
 		return;
 	}
-	if (run.config.submitPolicy === 'auto' && data.summary.total > 0 && !data.summary.skipped && !data.summary.failed) {
+	if (data.submitPolicy === 'auto' && data.summary.total > 0 && !data.summary.skipped && !data.summary.failed) {
 		transition(run, 'PARTIALLY_COMPLETED', 'SUBMIT_NOT_READY');
 		return;
 	}
@@ -667,7 +681,7 @@ async function executePage(run: ActiveRun) {
 function markSubmitted(run: ActiveRun) {
 	run.snapshot.submission = 'confirmed';
 	run.receiptToken = undefined;
-	if (run.config.submitPolicy === 'auto') run.nextRevision = run.submissionRevision;
+	if (run.snapshot.submitPolicy === 'auto') run.nextRevision = run.submissionRevision;
 	run.submissionRevision = undefined;
 }
 
@@ -706,6 +720,10 @@ async function execute(run: ActiveRun) {
 		if (result === 'end') {
 			ensureActive(run);
 			transition(run, 'COMPLETED');
+			return;
+		}
+		if (result.taskScope !== run.taskScope && run.visited.has(result.taskScope)) {
+			transition(run, 'PARTIALLY_COMPLETED', 'NAVIGATION_UNCONFIRMED');
 			return;
 		}
 		data.pageNumber++;
@@ -794,6 +812,7 @@ export function startRun(request: StartRunRequest): RunSnapshot {
 		snapshot: data,
 		config,
 		taskId: request.taskId,
+		visited: new Map(),
 		handled: new Map(),
 		results: new Map(),
 		abort: new AbortController()

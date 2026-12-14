@@ -11,6 +11,7 @@ import {
 	isApiProvider,
 	isCliProvider,
 	isConnectableProvider,
+	isRecord,
 	reasoningEffortsForModel,
 	validRunConfig
 } from '@ocs-desktop/common';
@@ -45,9 +46,21 @@ function credentialPath(provider: ApiProviderId) {
 	return path.join(app.getPath('userData'), 'answering', `${provider}.key`);
 }
 
+function restoreConfig(saved: unknown) {
+	if (!isRecord(saved)) return;
+	// 旧版没有独立的听力设置，升级时保留原来的逐题确认和人工提交。
+	const { listeningManualReview, listeningSubmitPolicy } = DEFAULT_ANSWERING_CONFIG;
+	const config = { listeningManualReview, listeningSubmitPolicy, ...saved };
+	if (validRunConfig(config)) return config;
+}
+
 export function getAnswerConfig(): RunConfig {
 	const saved = StoreData.get().answering?.config;
-	return validRunConfig(saved) ? { ...saved } : { ...DEFAULT_ANSWERING_CONFIG };
+	if (!saved) {
+		// 首次配置时所有题型跟随全局。已有配置仍按原值恢复。
+		return { ...DEFAULT_ANSWERING_CONFIG, listeningManualReview: DEFAULT_ANSWERING_CONFIG.manualReview };
+	}
+	return restoreConfig(saved) ?? { ...DEFAULT_ANSWERING_CONFIG };
 }
 
 export function setAnswerConfig(config: RunConfig) {
@@ -59,13 +72,19 @@ export function setAnswerConfig(config: RunConfig) {
 export async function getAnswerSettings() {
 	const [hasKey, hasDeepSeekKey] = await Promise.all([hasAnswerKey(), hasAnswerKey('deepseek')]);
 	const lastConnection = StoreData.get().answering?.lastConnection;
+	const config = restoreConfig(lastConnection?.config);
 	const restorable =
 		lastConnection &&
-		validRunConfig(lastConnection.config) &&
+		config &&
 		Array.isArray(lastConnection.models) &&
 		(lastConnection.config.primaryProvider !== 'openai' || hasKey) &&
 		(lastConnection.config.primaryProvider !== 'deepseek' || hasDeepSeekKey);
-	return { config: getAnswerConfig(), hasKey, hasDeepSeekKey, lastConnection: restorable ? lastConnection : undefined };
+	return {
+		config: getAnswerConfig(),
+		hasKey,
+		hasDeepSeekKey,
+		lastConnection: restorable ? { ...lastConnection, config } : undefined
+	};
 }
 
 function hasSecureStorage() {
