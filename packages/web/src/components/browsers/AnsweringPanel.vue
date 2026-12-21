@@ -25,7 +25,7 @@
 					>打开专用浏览器</a-button
 				>
 				<a-button
-					:disabled="busy || active"
+					:disabled="busy || (active && run?.state !== 'AWAITING_SUBMIT')"
 					@click="refresh"
 					>刷新标签页</a-button
 				>
@@ -45,7 +45,8 @@
 					:key="tab.pageId"
 					:value="tab.pageId"
 				>
-					{{ tab.title || '未命名' }} · {{ tab.url }}{{ tab.hasQuestions ? ' · 有题目' : '' }}
+					{{ tab.title || '未命名' }} · {{ tab.url
+					}}{{ tab.hasQuestions ? ' · 有题目' : tab.taskId ? ' · 无待答题' : '' }}
 				</a-option>
 			</a-select>
 			<p
@@ -281,26 +282,40 @@
 					</a-form>
 				</a-collapse-item>
 			</a-collapse>
-			<a-alert type="info">
-				<template v-if="!active && settings && settings.submitPolicy !== settings.listeningSubmitPolicy">
+			<a-alert
+				v-if="!multipleAssessments && !canSwitchTask"
+				type="info"
+			>
+				<template v-if="!active && selected?.taskId && !selected.hasQuestions && settings?.submitPolicy === 'auto'">
+					当前任务无待答题。点击「识别并答题」后将自动跳过，继续查找下一份测验。
+				</template>
+				<template v-else-if="!active && settings && settings.submitPolicy !== settings.listeningSubmitPolicy">
 					含听力的测验{{ settings.listeningSubmitPolicy === 'auto' ? '自动提交' : '人工提交' }}，其他测验{{
 						settings.submitPolicy === 'auto' ? '自动提交' : '人工提交'
 					}}。自动提交成功后继续下一任务点。
 				</template>
 				<template v-else-if="(active ? run?.submitPolicy : settings?.submitPolicy) === 'auto'">
-					答完后自动提交，确认成功后继续下一任务点。若有题目未完成，请在专用浏览器核对并提交。
+					自动跳过无待答题的资料页，逐份提交测验。确认本页全部完成后继续下一任务点。
 				</template>
 				<template v-else>答题后请在专用浏览器里检查并提交。</template>
 			</a-alert>
 			<a-alert
-				v-if="selected?.multiplePendingAssessments"
+				v-if="canSwitchTask"
 				type="warning"
 			>
-				{{
-					autoSubmitBlocked
-						? codeMessage('SUBMIT_MULTIPLE_ASSESSMENTS')
-						: '回填后请在专用浏览器逐份提交，并核对每份测验的结果。'
-				}}
+				当前标签页已切换测验。切换任务会结束上次的回执查询，不会提交或确认上次测验。
+				<a-button
+					:disabled="busy || stopping"
+					@click="switchTask"
+					>结束等待并切换到当前测验</a-button
+				>
+			</a-alert>
+			<a-alert
+				v-if="multipleAssessments && !canSwitchTask"
+				:type="manualMultiple ? 'warning' : 'info'"
+			>
+				<template v-if="manualMultiple">当前卡片有多份待交测验，请在专用浏览器逐份核对并手动提交。</template>
+				<template v-else>当前卡片有多份测验。自动提交时按顺序作答，逐份核对提交结果，再切换到下一任务。</template>
 			</a-alert>
 			<a-checkbox
 				v-if="providerId"
@@ -323,6 +338,7 @@
 				<template v-else>
 					允许将本次任务中待答题的题干、选项、题图和听力转写发送给 OpenAI。请求关闭 Responses 存储，API 使用按账户计费。
 				</template>
+				多份测验按提交设置分别处理，无法区分表单时仅回填，由我手动提交。
 			</a-checkbox>
 			<a-space wrap>
 				<a-button
@@ -332,11 +348,9 @@
 				>
 				<a-button
 					type="primary"
-					:disabled="
-						busy || active || autoSubmitBlocked || !selected?.taskId || !consent || !providerId || !settings?.modelId
-					"
+					:disabled="busy || active || !selected?.taskId || !consent || !providerId || !settings?.modelId"
 					@click="start"
-					>识别并答题</a-button
+					>{{ manualMultiple ? '识别并答题（手动提交）' : '识别并答题' }}</a-button
 				>
 				<a-button
 					v-if="active && !canResume"
@@ -360,8 +374,37 @@
 				>
 			</a-space>
 			<a-alert v-if="detection">{{ detection }}</a-alert>
-			<template v-if="run">
+			<section
+				v-if="autoSummary"
+				class="auto-summary"
+				aria-label="自动答题摘要"
+			>
+				<strong aria-live="polite"
+					>{{ run?.autoSummary ? '本次' : '上次' }}答题总数 {{ autoSummary.submitted }} 题</strong
+				>
+				<span
+					v-for="{ label, point, tip } in summaryLocations"
+					:key="label"
+				>
+					{{ label }}
+					<a-tooltip
+						v-if="point"
+						:content="tip"
+					>
+						<span
+							class="summary-directory"
+							tabindex="0"
+							:aria-label="tip"
+							>{{ point.directory }}</span
+						>
+					</a-tooltip>
+					<template v-else>—</template>
+				</span>
+				<small>仅统计本次回填且已确认提交的题目</small>
+			</section>
+			<template v-if="run && (active || !differentTask)">
 				<a-alert :type="run.blockedReason || run.summary.unsupported || run.summary.failed ? 'warning' : 'info'">
+					<template v-if="canSwitchTask">上次测验 · </template>
 					<template v-if="run.state === 'AWAITING_SUBMIT' && run.blockedReason === 'SUBMIT_UNKNOWN'"
 						>等待核实提交结果</template
 					>
@@ -370,6 +413,9 @@
 					}}</template>
 					· 第 {{ run.pageNumber }} 页 · 题目 {{ run.summary.total }} · 已回填 {{ run.summary.applied }} · 已保留
 					{{ run.summary.preserved }} · 已跳过 {{ run.summary.skipped }}
+					<template v-if="run.pendingAssessments && !run.submission">
+						· 本卡待交 {{ run.pendingAssessments }} 份</template
+					>
 					<template v-if="run.submission === 'confirmed'"> · 已确认本页提交</template>
 					<template v-if="runConcurrency"> · 并发上限 {{ runConcurrency }} </template>
 					<template v-if="run.summary.failed"> · 失败 {{ run.summary.failed }} </template>
@@ -480,7 +526,11 @@
 							v-for="option in gate.question.options"
 							:key="option.id"
 						>
-							{{ gate.question.kind === 'matching' ? option.id + '. ' + option.text : option.text || option.id }}
+							{{
+								gate.question.kind === 'matching' || gate.question.kind === 'sorting'
+									? option.id + '. ' + option.text
+									: option.text || option.id
+							}}
 							<img
 								v-for="image in gate.images.filter(({ attachmentId }) => option.attachmentIds.includes(attachmentId))"
 								:key="image.attachmentId"
@@ -533,11 +583,11 @@
 						>
 							<a-radio value="true">正确</a-radio><a-radio value="false">错误</a-radio>
 						</a-radio-group>
-						<div v-else-if="gate.question.kind === 'matching'">
+						<div v-else-if="gate.question.kind === 'matching' || gate.question.kind === 'sorting'">
 							<a-form-item
-								v-for="(item, index) in gate.question.matchItems"
+								v-for="(item, index) in gate.question.matchItems ?? gate.question.options"
 								:key="item.id"
-								:label="item.id + '. ' + item.text"
+								:label="gate.question.kind === 'sorting' ? '第 ' + (index + 1) + ' 位' : item.id + '. ' + item.text"
 							>
 								<a-select
 									v-model="matches[index]"
@@ -640,6 +690,7 @@ import {
 	CLI_LOGIN_ERRORS,
 	DEEPSEEK_ANSWER_MODELS,
 	DEFAULT_WORKBUDDY_CONCURRENCY,
+	MAX_LISTENING_MINUTES,
 	MAX_SUBJECTIVE_LENGTH,
 	MAX_CODEX_CONCURRENCY,
 	MAX_WORKBUDDY_CONCURRENCY,
@@ -684,6 +735,8 @@ const tabs = ref<AnswerTab[]>([]);
 const tabsLoading = ref(false);
 const pageId = ref('');
 const run = ref<RunSnapshot>();
+const savedSummary = ref<RunSnapshot['autoSummary']>();
+const autoSummary = computed(() => (run.value ? run.value.autoSummary : savedSummary.value));
 const settings = ref<RunConfig>();
 const apiKey = ref('');
 const savedKeys = ref<Record<ApiProviderId, boolean>>({ openai: false, deepseek: false });
@@ -731,6 +784,18 @@ const runProviderName = computed(() => {
 	if (id === 'workbuddy') return 'WorkBuddy';
 	if (id === 'trae') return 'TRAE';
 	return 'Codex';
+});
+const summaryLocations = computed(() => {
+	const summary = autoSummary.value;
+	return (['start', 'end'] as const).map((key) => {
+		const point = summary?.[key];
+		const label = key === 'start' ? '起始' : '终止';
+		return {
+			label: label + '目录',
+			point,
+			tip: point ? `${label}页 · ${point.page}（本次第 ${point.pageNumber} 页）` : ''
+		};
+	});
 });
 const usageRows = computed(() => {
 	const current = run.value;
@@ -863,13 +928,29 @@ const subjectiveText = ref('');
 const matches = ref<string[]>([]);
 const gate = computed(() => run.value?.gate);
 const selected = computed(() => tabs.value.find((tab) => tab.pageId === pageId.value));
-const autoSubmitBlocked = computed(
-	() =>
-		settings.value?.submitPolicy === 'auto' &&
-		settings.value.listeningSubmitPolicy === 'auto' &&
-		!!selected.value?.multiplePendingAssessments
+const differentTask = computed(() => {
+	const current = run.value;
+	const tab = selected.value;
+	return (
+		!!current &&
+		!!tab &&
+		(current.pageId !== tab.pageId || (!!tab.taskId && !!current.taskId && tab.taskId !== current.taskId))
+	);
+});
+const canSwitchTask = computed(
+	() => run.value?.state === 'AWAITING_SUBMIT' && differentTask.value && !!selected.value?.taskId
 );
 const active = computed(() => !!run.value && !isTerminalRun(run.value.state));
+const multipleAssessments = computed(() =>
+	active.value ? run.value?.multiplePendingAssessments : selected.value?.multiplePendingAssessments
+);
+const manualMultiple = computed(
+	() =>
+		multipleAssessments.value &&
+		(active.value
+			? run.value?.submitPolicy === 'manual'
+			: settings.value?.submitPolicy === 'manual' && settings.value.listeningSubmitPolicy === 'manual')
+);
 const canResume = computed(
 	() => run.value?.state === 'PAUSED' || (run.value?.state === 'BLOCKED_MANUAL' && !gate.value)
 );
@@ -925,6 +1006,8 @@ function codeMessage(code: string) {
 		QUESTION_PARTIAL_ANSWER: '部分题目已有未填完的答案。已保留原内容，请在浏览器补齐后重新识别。',
 		QUESTION_AUDIO_UNAVAILABLE: '无法取得当前听力题组的完整音频，请在专用浏览器中人工处理。',
 		LISTENING_SETUP_REQUIRED: '听力转写环境不可用。Windows 安装版可重新运行安装程序，开发版请按说明配置。',
+		LISTENING_TOO_LONG: `音频超过本机转写的 ${MAX_LISTENING_MINUTES} 分钟上限，请人工作答。`,
+		LISTENING_TIMEOUT: '本机听力转写超时，请稍后重试或人工作答。',
 		LISTENING_TRANSCRIPTION_FAILED: '音频未能完整转写或没有可用语音，请人工核对。',
 		QUESTION_IMAGE_UNAVAILABLE: '无法获取题图或特殊字体的渲染图像。',
 		PAGE_NOT_READY: '页面尚未就绪。请等题目或任务内容加载完成，再重新探测。',
@@ -965,9 +1048,10 @@ function codeMessage(code: string) {
 		SUBMIT_INCOMPLETE: '提交前发现答案未填写完整。请在浏览器检查缺漏，再重新探测。',
 		SUBMIT_ANSWER_CHANGED: '提交前发现答案已变动。请在浏览器核对答案和确认弹窗，再重新探测。',
 		SUBMIT_CROSS_ORIGIN: '确认弹窗与答题表单位于不同来源。请在专用浏览器核对并手动提交，再查询回执。',
-		SUBMIT_MULTIPLE_ASSESSMENTS: '当前卡片有多份待交测验。请将对应测验的提交方式切换为人工提交后开始答题。',
+		SUBMIT_MULTIPLE_ASSESSMENTS: '检测到多份待交测验，已阻止自动提交。请刷新标签页，核对后逐份手动提交。',
 		SUBMIT_MANUAL_REQUIRED: '请在专用浏览器补答剩余题目并手动提交，再查询回执。',
 		SUBMIT_NOT_READY: '测验表单或提交按钮尚未就绪。请检查按钮是否可点击，再重新探测。',
+		SUBMIT_CONTROL_BLOCKED: '已找到提交按钮，但当前无法点击。请检查页面遮挡或按钮禁用状态，再点「重新探测并继续」。',
 		SUBMIT_CONFIRM_NOT_READY: '未找到可安全点击的提交确认按钮。请检查页面提示和剩余题目，再重新探测。',
 		NAVIGATION_UNCONFIRMED: '未能确认已进入下一任务点，请在专用浏览器检查课程进度。',
 		INVALID_CONFIG: '请检查模型 ID、复核设置和密钥格式。',
@@ -1005,6 +1089,28 @@ function merge(value: RunSnapshot | undefined) {
 		(value.runId === previous.runId ? value.lastSeq >= previous.lastSeq : value.startedAt > previous.startedAt)
 	) {
 		run.value = value;
+		if (previous && (previous.pageNumber !== value.pageNumber || previous.runId !== value.runId)) detection.value = '';
+		if (
+			visible.value &&
+			previous?.runId === value.runId &&
+			previous.state !== value.state &&
+			(value.state === 'AWAITING_SUBMIT' || (value.state !== 'CANCELLED' && isTerminalRun(value.state)))
+		) {
+			// 自动翻页仍沿用同一标签页，需同步最新测验身份及待交数量。
+			const previousTabs = tabs.value;
+			bridge.methods
+				.answeringListTabs(props.browserUid)
+				.then((next) => {
+					if (
+						visible.value &&
+						tabs.value === previousTabs &&
+						run.value?.runId === value.runId &&
+						run.value.lastSeq === value.lastSeq
+					)
+						setTabs(next);
+				})
+				.catch(() => {});
+		}
 	}
 }
 
@@ -1035,10 +1141,48 @@ watch(
 		editing.value = false;
 	}
 );
-watch([pageId, () => selected.value?.url, () => selected.value?.taskId], () => {
-	detection.value = '';
-	consent.value = false;
-});
+function isStudyTab(tab: AnswerTab) {
+	return tab.platform === 'chaoxing' && /\/mycourse\/studentstudy\/?$/i.test(tab.url);
+}
+
+watch(
+	[pageId, () => selected.value?.url, () => selected.value?.taskId],
+	([id, url, task], [previousId, previousUrl, previousTask]) => {
+		detection.value = '';
+		// 同一标签首次就绪为资料页时保留刚勾选的授权，切换测验仍须重新授权。
+		const tab = selected.value;
+		const readyMaterial = tab && isStudyTab(tab) && !tab.hasQuestions && !previousTask && task;
+		if (id !== previousId || url !== previousUrl || !readyMaterial) consent.value = false;
+	}
+);
+
+// 面板可能在章节附件尚未挂载时打开。仅探测同一标签，避免覆盖刷新、手动切换或已开始的任务。
+watch(
+	() => {
+		const tab = selected.value;
+		if (visible.value && !active.value && !busy.value && !tabsLoading.value && tab && !tab.taskId && isStudyTab(tab))
+			return tab.pageId;
+	},
+	(id, _, onCleanup) => {
+		if (!id) return;
+		let cancelled = false;
+		let remaining = 8;
+		const probe = async () => {
+			const current = selected.value;
+			const next = await bridge.methods.answeringListTabs(props.browserUid).catch(() => undefined);
+			if (cancelled || selected.value !== current) return;
+			const ready = next?.find((tab) => tab.pageId === id && tab.url === current?.url && tab.taskId);
+			if (ready) {
+				tabs.value = tabs.value.map((tab) => (tab.pageId === id ? ready : tab));
+			} else if (--remaining > 0) timer = setTimeout(probe, 1250);
+		};
+		let timer = setTimeout(probe, 650);
+		onCleanup(() => {
+			cancelled = true;
+			clearTimeout(timer);
+		});
+	}
+);
 watch(visible, (open) => {
 	if (!open) {
 		cancelWorkBuddyBrowserLogin();
@@ -1062,8 +1206,13 @@ function setTabs(next: AnswerTab[]) {
 		pageId.value = run.value?.pageId ?? '';
 		return;
 	}
-	const questionTabs = next.filter((tab) => tab.hasQuestions);
-	const candidates = questionTabs.length ? questionTabs : next.filter((tab) => tab.platform === 'chaoxing');
+	const questionTabs = next.filter((tab) => tab.hasQuestions || tab.taskId);
+	const studyTabs = next.filter(isStudyTab);
+	const candidates = questionTabs.length
+		? questionTabs
+		: studyTabs.length
+		? studyTabs
+		: next.filter((tab) => tab.platform === 'chaoxing');
 	if (candidates.some((tab) => tab.pageId === pageId.value)) return;
 	if (candidates.length === 1) pageId.value = candidates[0].pageId;
 	else if (candidates.length || !selected.value) pageId.value = '';
@@ -1096,6 +1245,10 @@ async function showPanel() {
 			}
 		}
 		merge(browserRun);
+		if (!run.value) {
+			savedSummary.value = await bridge.methods.answeringGetLastAutoSummary(props.browserUid).catch(() => undefined);
+			if (!visible.value) return;
+		}
 		// 标签页计算可能排在长命令之后，不阻塞设置与运行态展示。
 		tabsLoading.value = true;
 		bridge.methods
@@ -1308,8 +1461,16 @@ function detect() {
 			return;
 		}
 		const found = await bridge.methods.answeringDetectCurrentPage(props.browserUid, pageId.value);
+		if (!found.blockedReason && !selected.value?.taskId) {
+			setTabs(await bridge.methods.answeringListTabs(props.browserUid));
+			await nextTick();
+		}
 		if (found.blockedReason) detection.value = codeMessage(found.blockedReason);
-		else if (!found.questions.length) detection.value = '未识别到题目';
+		else if (!found.questions.length)
+			detection.value =
+				settings.value?.submitPolicy === 'auto'
+					? '已确认没有待答题，当前仍停留在原任务。'
+					: '当前任务无待答题。人工提交模式会停留在本页。';
 		else {
 			const unsupported = found.questions.flatMap((item) =>
 				item.unsupportedReason ? [codeMessage(item.unsupportedReason)] : []
@@ -1340,7 +1501,7 @@ function start() {
 			detection.value = '标签页或测验已变化，请核对当前页面并重新勾选后开始。';
 			return;
 		}
-		if (autoSubmitBlocked.value || !consent.value) return;
+		if (!consent.value) return;
 		consent.value = false;
 		await persistConfig();
 		detection.value = '';
@@ -1351,9 +1512,22 @@ function start() {
 				pageId: previous.pageId,
 				taskId: previous.taskId,
 				commandId: crypto.randomUUID(),
+				manualSubmitForMultiple: true,
 				confirmProviderData: true
 			})
 		);
+	});
+}
+
+function switchTask() {
+	return action(async () => {
+		if (!canSwitchTask.value || !run.value) return;
+		const previous = run.value;
+		setTabs(await bridge.methods.answeringListTabs(props.browserUid));
+		if (!canSwitchTask.value || run.value.runId !== previous.runId) return;
+		merge(await bridge.methods.answeringStopRun(previous.runId));
+		detection.value = '';
+		consent.value = false;
 	});
 }
 
@@ -1445,7 +1619,7 @@ function decide(decision: ReviewDecision['action']) {
 					? { value: judgement.value === 'true' }
 					: kind === 'subjective'
 					? { text: subjectiveText.value }
-					: kind === 'matching'
+					: kind === 'matching' || kind === 'sorting'
 					? { matches: [...matches.value] }
 					: { blanks: [...blanks.value] };
 			if (!validAnswer(current.question, answer)) {
@@ -1479,6 +1653,25 @@ function decide(decision: ReviewDecision['action']) {
 	overflow-wrap: anywhere;
 }
 
+.auto-summary {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+	align-items: baseline;
+	padding: 10px 12px;
+	background: var(--color-fill-2);
+	border-radius: 6px;
+	overflow-wrap: anywhere;
+	small {
+		color: var(--color-text-3);
+	}
+	.summary-directory {
+		cursor: help;
+		color: rgb(var(--primary-6));
+		text-decoration: underline dotted;
+		text-underline-offset: 3px;
+	}
+}
 .page-usage {
 	margin: 0;
 }

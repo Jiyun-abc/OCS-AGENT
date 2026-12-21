@@ -97,6 +97,8 @@ export const methods = {
 	answeringStartRun: (request: StartRunRequest): RunSnapshot => answering.startRun(request),
 	answeringGetRun: (runId: string): RunSnapshot => answering.getRun(runId),
 	answeringGetBrowserRun: (browserUid: string): RunSnapshot | undefined => answering.getBrowserRun(browserUid),
+	answeringGetLastAutoSummary: (browserUid: string): Promise<RunSnapshot['autoSummary']> =>
+		answering.getLastAutoSummary(browserUid),
 	answeringDetectCurrentPage: (browserUid: string, pageId: string) => answering.detectCurrentPage(browserUid, pageId),
 	answeringPauseRun: (runId: string): Promise<RunSnapshot> => answering.pauseRun(runId),
 	answeringResumeRun: (runId: string): RunSnapshot => answering.resumeRun(runId),

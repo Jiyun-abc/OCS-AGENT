@@ -2,12 +2,22 @@ import { execFile } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { app } from 'electron';
+import { MAX_LISTENING_MINUTES } from '@ocs-desktop/common';
 import type { ListeningAudio } from '@ocs-desktop/common';
 import { AnsweringError } from './errors';
+
+const maxTranscriptLength = 30000;
+const transcriptionTimeoutMs = 6 * 60 * 1000;
 
 // 音频只走本机进程的标准输入，不保存到磁盘，也不传给答题供应商。
 const transcribe = `
 import io, json, math, sys
+
+def check_duration(duration):
+    if not math.isfinite(duration) or duration <= 0:
+        sys.exit(11)
+    if duration > ${MAX_LISTENING_MINUTES * 60}:
+        sys.exit(12)
 
 try:
     import av
@@ -19,13 +29,13 @@ except Exception:
 try:
     audio = io.BytesIO(sys.stdin.buffer.read())
     with av.open(audio) as container:
-        if not container.streams.audio or not container.duration or container.duration / av.time_base > 600:
+        if not container.streams.audio or not container.duration:
             sys.exit(11)
+        check_duration(container.duration / av.time_base)
     audio.seek(0)
     segments, info = model.transcribe(audio, language="en", vad_filter=True)
     expected = float(sys.argv[2])
-    if not math.isfinite(info.duration) or not 0 < info.duration <= 600:
-        sys.exit(11)
+    check_duration(info.duration)
     if expected > 0 and abs(expected - info.duration) > max(1.5, expected * 0.03):
         sys.exit(11)
     lines = [
@@ -33,9 +43,10 @@ try:
         for part in segments
         if part.text.strip()
     ]
-    if not lines or sum(map(len, lines)) > 12000:
+    text = "\\n".join(lines)
+    if not text or len(text) > ${maxTranscriptLength}:
         sys.exit(11)
-    print(json.dumps("\\n".join(lines)))
+    print(json.dumps(text))
 except Exception:
     sys.exit(11)
 `;
@@ -58,15 +69,18 @@ export async function transcribeListeningAudio({ data, expectedDuration }: Liste
 		const child = execFile(
 			python,
 			['-I', '-B', '-c', transcribe, model, String(expectedDuration ?? 0)],
-			{ signal, timeout: 180000, windowsHide: true, maxBuffer: 128 * 1024 },
+			{ signal, timeout: transcriptionTimeoutMs, windowsHide: true, maxBuffer: 256 * 1024 },
 			(error, stdout) => {
 				if (error) {
-					reject(new AnsweringError(error.code === 10 ? 'LISTENING_SETUP_REQUIRED' : 'LISTENING_TRANSCRIPTION_FAILED'));
+					if (error.code === 10) reject(new AnsweringError('LISTENING_SETUP_REQUIRED'));
+					else if (error.code === 12) reject(new AnsweringError('LISTENING_TOO_LONG'));
+					else if (error.killed && !signal.aborted) reject(new AnsweringError('LISTENING_TIMEOUT'));
+					else reject(new AnsweringError('LISTENING_TRANSCRIPTION_FAILED'));
 					return;
 				}
 				try {
 					const value: unknown = JSON.parse(stdout);
-					if (typeof value === 'string' && value.trim() && value.length <= 12500) {
+					if (typeof value === 'string' && value.trim() && value.length <= maxTranscriptLength) {
 						resolve(value);
 						return;
 					}

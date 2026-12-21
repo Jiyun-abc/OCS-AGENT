@@ -78,7 +78,7 @@ export function startAnsweringWorker() {
 		}
 		const item = tabs.get(command.pageId);
 		if (!item) throw new AnswerWorkerError('PAGE_NOT_READY');
-		if (command.type === 'questions.extract') return item.extract();
+		if (command.type === 'questions.extract') return item.extract(command.separateAssessments);
 		if (command.type === 'audio.read')
 			return item.readAudio(command.pageRevision, command.questionId, operations.get(command.id)?.signal);
 		if (command.type === 'submit.verify')

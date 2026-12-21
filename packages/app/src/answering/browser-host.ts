@@ -1,11 +1,12 @@
 import { app, utilityProcess } from 'electron';
 import type { UtilityProcess } from 'electron';
-import { createHash, randomUUID } from 'crypto';
+import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { getValidBrowsers } from '@ocs-desktop/common/node';
 import {
 	ANSWERING_VERSION,
+	LISTENING_FETCH_TIMEOUT_MS,
 	MAX_LISTENING_AUDIO_BYTES,
 	boundedString,
 	isCancellableAnswerCommand,
@@ -16,6 +17,7 @@ import type { AnswerErrorCode, AnswerWorkerCommand, AnswerWorkerReply, AnswerWor
 import { StoreData } from '../store';
 import { Logger } from '../logger';
 import { AnsweringError } from './errors';
+import { answerProfilePath } from './profile';
 
 type WithoutProtocol<C> = C extends AnswerWorkerCommand ? Omit<C, 'v' | 'id'> : never;
 
@@ -129,11 +131,6 @@ const browsers = new Map<
 	}
 >();
 
-function answerProfilePath(browserUid: string) {
-	const profileId = createHash('sha256').update(browserUid).digest('hex');
-	return path.join(app.getPath('userData'), 'answering', 'profiles', profileId);
-}
-
 export async function openAnswerBrowser(browserUid: string, onTabClosed?: (pageId?: string) => void) {
 	let entry = browsers.get(browserUid);
 	if (entry?.closing) throw new AnsweringError('WORKER_UNAVAILABLE');
@@ -225,11 +222,11 @@ export async function removeAnswerBrowser(browserUid: string) {
 	}
 }
 
-export async function detectAnswerPage(browserUid: string, pageId: string) {
+export async function detectAnswerPage(browserUid: string, pageId: string, separateAssessments = false) {
 	const entry = browsers.get(browserUid);
 	if (!entry || entry.closing) throw new AnsweringError('WORKER_UNAVAILABLE');
 	await entry.opening;
-	const value = await entry.worker.send({ type: 'questions.extract', pageId });
+	const value = await entry.worker.send({ type: 'questions.extract', pageId, separateAssessments });
 	if (
 		typeof value !== 'object' ||
 		Array.isArray(value) ||
@@ -252,7 +249,12 @@ export async function readAnswerAudio(
 	const entry = browsers.get(browserUid);
 	if (!entry || entry.closing) throw new AnsweringError('WORKER_UNAVAILABLE');
 	await entry.opening;
-	const value = await entry.worker.send({ type: 'audio.read', pageId, pageRevision, questionId }, 20000, signal);
+	// 页面读取与 CDN 回退可能串行执行，另留音源复检和数据传输时间。
+	const value = await entry.worker.send(
+		{ type: 'audio.read', pageId, pageRevision, questionId },
+		2 * LISTENING_FETCH_TIMEOUT_MS + 8000,
+		signal
+	);
 	if (
 		!isRecord(value) ||
 		!('data' in value) ||

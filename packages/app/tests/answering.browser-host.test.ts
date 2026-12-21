@@ -12,10 +12,17 @@ import {
 	removeAnswerBrowser,
 	submitAnswerPage
 } from '../src/answering/browser-host';
+import { readAutoSummary, saveAutoSummary } from '../src/answering/profile';
 
 const mock = vi.hoisted(() => ({ directory: '', fork: vi.fn() }));
 vi.mock('electron', () => ({
 	app: { getPath: () => mock.directory, getAppPath: () => mock.directory, on: () => {} },
+	safeStorage: {
+		isEncryptionAvailable: () => true,
+		getSelectedStorageBackend: () => 'mock',
+		encryptString: (text: string) => Buffer.from(text),
+		decryptString: (value: Buffer) => value.toString()
+	},
 	utilityProcess: { fork: mock.fork }
 }));
 vi.mock('../src/store', () => ({ StoreData: { get: () => ({ server: { port: 15330 } }) } }));
@@ -44,6 +51,17 @@ afterEach(async () => {
 	await fs.rm(mock.directory, { recursive: true, force: true });
 	child.removeAllListeners();
 	vi.clearAllMocks();
+});
+
+it('按分身顺序写入最新摘要，重新读取不串号，删除分身时同时清理', async () => {
+	const start = { directory: '第一章', page: '练习', pageNumber: 1 };
+	const autoSummary = { submitted: 16, start, end: start };
+	saveAutoSummary({ browserUid, autoSummary: { submitted: 0 } });
+	saveAutoSummary({ browserUid, autoSummary });
+	await expect(readAutoSummary(browserUid)).resolves.toEqual(autoSummary);
+	await expect(readAutoSummary('other')).resolves.toBeUndefined();
+	await removeAnswerBrowser(browserUid);
+	await expect(readAutoSummary(browserUid)).resolves.toBeUndefined();
 });
 
 it.each([

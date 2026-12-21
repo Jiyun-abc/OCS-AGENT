@@ -112,7 +112,7 @@ export interface CodexStatus {
 	models: { id: string; name: string; isDefault: boolean; efforts: ReasoningEffort[] }[];
 	limits?: { blocked: boolean; windows: { durationMinutes: number; usedPercent: number; resetsAt: number }[] };
 }
-export type QuestionKind = 'single' | 'multiple' | 'judgement' | 'completion' | 'subjective' | 'matching';
+export type QuestionKind = 'single' | 'multiple' | 'judgement' | 'completion' | 'subjective' | 'matching' | 'sorting';
 export const MAX_SUBJECTIVE_LENGTH = 6000;
 export type RunState =
 	| 'PREFLIGHT'
@@ -147,6 +147,8 @@ export type AnswerErrorCode =
 	| 'QUESTION_IMAGE_UNAVAILABLE'
 	| 'QUESTION_AUDIO_UNAVAILABLE'
 	| 'LISTENING_SETUP_REQUIRED'
+	| 'LISTENING_TOO_LONG'
+	| 'LISTENING_TIMEOUT'
 	| 'LISTENING_TRANSCRIPTION_FAILED'
 	| 'PAGE_NOT_READY'
 	| 'PAGE_STALE'
@@ -188,6 +190,7 @@ export type AnswerErrorCode =
 	| 'SUBMIT_MULTIPLE_ASSESSMENTS'
 	| 'SUBMIT_MANUAL_REQUIRED'
 	| 'SUBMIT_NOT_READY'
+	| 'SUBMIT_CONTROL_BLOCKED'
 	| 'SUBMIT_CONFIRM_NOT_READY'
 	| 'SUBMIT_UNKNOWN'
 	| 'NAVIGATION_UNCONFIRMED'
@@ -298,8 +301,12 @@ export interface PageSnapshot extends AnswerTab {
 	taskId: string;
 	taskScope: string;
 	courseId?: string;
+	location?: { directory: string; page: string };
+	assessmentKey?: string;
 	questions: QuestionSnapshot[];
 	receiptToken?: string;
+	// 同一卡片可逐份核验时，当前仅提取第一份待交测验。
+	pendingAssessments?: number;
 	previousSubmission?: 'pending' | 'confirmed';
 	blockedReason?: AnswerErrorCode;
 }
@@ -377,11 +384,21 @@ export interface AnswerUsage {
 	creditReports: number;
 }
 
+export interface RunLocation {
+	directory: string;
+	page: string;
+	pageNumber: number;
+}
+
 export interface RunSnapshot {
 	runId: string;
+	autoSummary?: { submitted: number; start?: RunLocation; end?: RunLocation };
 	browserUid: string;
 	pageId: string;
+	taskId?: string;
 	pageNumber: number;
+	pendingAssessments?: number;
+	multiplePendingAssessments?: boolean;
 	submitPolicy: SubmitPolicy;
 	providerId?: ProviderId;
 	codexConcurrency?: number;
@@ -414,6 +431,7 @@ export interface StartRunRequest {
 	taskId: string;
 	commandId: string;
 	confirmProviderData: true;
+	manualSubmitForMultiple?: boolean;
 }
 
 export interface ReviewDecision {
@@ -437,7 +455,13 @@ export type AnswerWorkerCommand =
 	  }
 	| { v: typeof ANSWERING_VERSION; id: string; type: 'browser.tabs' }
 	| { v: typeof ANSWERING_VERSION; id: string; type: 'browser.close' }
-	| { v: typeof ANSWERING_VERSION; id: string; type: 'questions.extract'; pageId: string }
+	| {
+			v: typeof ANSWERING_VERSION;
+			id: string;
+			type: 'questions.extract';
+			pageId: string;
+			separateAssessments?: boolean;
+	  }
 	| {
 			v: typeof ANSWERING_VERSION;
 			id: string;
@@ -477,7 +501,10 @@ export type AnswerWorkerCommand =
 			expiresAt: number;
 	  };
 
-export const MAX_LISTENING_AUDIO_BYTES = 12 * 1024 * 1024;
+// 20 分钟的 128 kbps MP3 约 19 MB。下载、IPC 和本机转写均保留独立上限。
+export const MAX_LISTENING_MINUTES = 20;
+export const MAX_LISTENING_AUDIO_BYTES = 24 * 1024 * 1024;
+export const LISTENING_FETCH_TIMEOUT_MS = 16000;
 
 export interface ListeningAudio {
 	data: Uint8Array;
@@ -583,6 +610,13 @@ export function validAnswer(question: QuestionSnapshot, answer: unknown): answer
 			return 'blanks' in answer && answer.blanks.length === question.blanks;
 		case 'subjective':
 			return 'text' in answer;
+		case 'sorting':
+			return (
+				'matches' in answer &&
+				answer.matches.length === question.options.length &&
+				new Set(answer.matches).size === answer.matches.length &&
+				answer.matches.every((id) => question.options.some((option) => option.id === id))
+			);
 		case 'matching':
 			return (
 				'matches' in answer &&
@@ -717,7 +751,10 @@ export function validWorkerCommand(value: unknown): value is AnswerWorkerCommand
 		case 'browser.close':
 			return true;
 		case 'questions.extract':
-			return boundedString(value.pageId, 100);
+			return (
+				boundedString(value.pageId, 100) &&
+				(value.separateAssessments === undefined || typeof value.separateAssessments === 'boolean')
+			);
 		case 'audio.read':
 			return (
 				boundedString(value.pageId, 100) &&

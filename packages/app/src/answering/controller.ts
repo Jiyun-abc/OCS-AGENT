@@ -49,6 +49,7 @@ import { AnsweringError } from './errors';
 import type { ModelUsage } from './errors';
 import { getAnswerConfig, getAnswerProvider } from './settings';
 import { transcribeListeningAudio } from './listening';
+import { flushAutoSummary, readAutoSummary, saveAutoSummary } from './profile';
 
 type SettledQuestionState = 'APPLIED' | 'PRESERVED' | 'SKIPPED' | 'FAILED' | 'PARTIAL';
 const questionCountKey = {
@@ -72,6 +73,7 @@ const accountProviderErrors = new Set<AnswerErrorCode>([
 type ActiveRun = {
 	snapshot: RunSnapshot;
 	config: RunConfig;
+	manualSubmitForMultiple: boolean;
 	handled: Map<string, SettledQuestionState>;
 	results: Map<string, QuestionTaskResult>;
 	abort: AbortController;
@@ -79,6 +81,8 @@ type ActiveRun = {
 	job?: Promise<void>;
 	stop?: 'PAUSED' | 'CANCELLED';
 	receiptToken?: string;
+	submissionCount?: { key: string; applied: number };
+	countedAssessments: Set<string>;
 	submissionRevision?: string;
 	nextRevision?: string;
 	courseId?: string;
@@ -104,6 +108,8 @@ function emptyPageSummary(): RunSnapshot['summary'] {
 function snapshot(run: ActiveRun): RunSnapshot {
 	return {
 		...run.snapshot,
+		taskId: run.taskId,
+		autoSummary: run.snapshot.autoSummary && structuredClone(run.snapshot.autoSummary),
 		summary: { ...run.snapshot.summary },
 		taskUsage: { ...run.snapshot.taskUsage },
 		questionResults:
@@ -122,6 +128,8 @@ function transition(run: ActiveRun, state: RunState, reason?: AnswerErrorCode, p
 		data.currentQuestion = undefined;
 		data.gate = undefined;
 		run.receiptToken = undefined;
+		run.submissionCount = undefined;
+		run.countedAssessments.clear();
 		run.submissionRevision = undefined;
 		run.nextRevision = undefined;
 		run.handled.clear();
@@ -500,7 +508,8 @@ async function executeParallel(
 
 async function executePage(run: ActiveRun) {
 	const data = run.snapshot;
-	const account = await detectAnswerPage(data.browserUid, data.pageId);
+	const separateAssessments = run.config.submitPolicy === 'auto' || run.config.listeningSubmitPolicy === 'auto';
+	const account = await detectAnswerPage(data.browserUid, data.pageId, separateAssessments);
 	ensureActive(run);
 	if (account.page.blockedReason) throw new AnsweringError(account.page.blockedReason);
 	if (
@@ -521,13 +530,31 @@ async function executePage(run: ActiveRun) {
 	run.courseId ??= account.page.courseId;
 	run.taskId = account.page.taskId;
 	run.taskScope = account.page.taskScope;
+	// 只记录身份校验通过的页面。补载同卡测验时运行序号会增加，目录内的真实页码保持不变。
+	if (data.autoSummary) {
+		const location = {
+			...(account.page.location ?? { directory: account.page.title || '独立测验', page: '当前标签页' }),
+			pageNumber: data.pageNumber
+		};
+		data.autoSummary.start ??= location;
+		data.autoSummary.end = location;
+		saveAutoSummary(data);
+		publish(run);
+	}
+	run.submissionCount = undefined;
 	// 一份测验只有一次提交，混合题型按听力测验设置处理。翻页后重新判定。
 	data.submitPolicy = account.page.questions.some((question) => question.listening)
 		? run.config.listeningSubmitPolicy
 		: run.config.submitPolicy;
-	if (account.page.multiplePendingAssessments && data.submitPolicy === 'auto') {
-		transition(run, data.pageNumber > 1 ? 'PARTIALLY_COMPLETED' : 'FAILED', 'SUBMIT_MULTIPLE_ASSESSMENTS');
-		return;
+	data.pendingAssessments = account.page.pendingAssessments;
+	data.multiplePendingAssessments = account.page.multiplePendingAssessments;
+	if (account.page.multiplePendingAssessments && !account.page.receiptToken && data.submitPolicy === 'auto') {
+		if (!run.manualSubmitForMultiple) {
+			transition(run, data.pageNumber > 1 ? 'PARTIALLY_COMPLETED' : 'FAILED', 'SUBMIT_MULTIPLE_ASSESSMENTS');
+			return;
+		}
+		// 只有无法隔离表单或确认测验身份时，才按授权退回手动提交。
+		data.submitPolicy = 'manual';
 	}
 	if (account.page.receiptToken && account.page.previousSubmission) {
 		data.summary.total = account.page.questions.length;
@@ -595,6 +622,8 @@ async function executePage(run: ActiveRun) {
 				// 转写失败时必须人工处理，不能自动提交。
 				const degraded =
 					reason === 'QUESTION_AUDIO_UNAVAILABLE' ||
+					reason === 'LISTENING_TOO_LONG' ||
+					reason === 'LISTENING_TIMEOUT' ||
 					reason === 'LISTENING_TRANSCRIPTION_FAILED' ||
 					reason === 'LISTENING_SETUP_REQUIRED';
 				if (!degraded) throw error;
@@ -624,6 +653,14 @@ async function executePage(run: ActiveRun) {
 	if (account.page.receiptToken && data.summary.total > 0) {
 		run.receiptToken = account.page.receiptToken;
 		run.submissionRevision = account.page.pageRevision;
+		// 按这份表单仍存在的已回填题目冻结待确认数量，排除保留答案和重新探测前的旧题。
+		if (data.autoSummary) {
+			const applied = account.page.questions.filter((question) => run.handled.get(question.fingerprint) === 'APPLIED');
+			run.submissionCount = {
+				key: account.page.assessmentKey ?? account.page.taskId,
+				applied: new Set(applied.map((question) => question.fingerprint)).size
+			};
+		}
 		data.currentQuestion = undefined;
 		data.submission = 'pending';
 		if (data.submitPolicy === 'manual' || needsManualCompletion || listeningFailure) {
@@ -653,6 +690,7 @@ async function executePage(run: ActiveRun) {
 				code === 'SUBMIT_ANSWER_CHANGED' ||
 				code === 'SUBMIT_MULTIPLE_ASSESSMENTS' ||
 				code === 'SUBMIT_NOT_READY' ||
+				code === 'SUBMIT_CONTROL_BLOCKED' ||
 				code === 'SUBMIT_CONFIRM_NOT_READY' ||
 				code === 'PLATFORM_MANUAL_REQUIRED' ||
 				code === 'PLATFORM_UNSUPPORTED';
@@ -679,6 +717,13 @@ async function executePage(run: ActiveRun) {
 }
 
 function markSubmitted(run: ActiveRun) {
+	const count = run.submissionCount;
+	if (count && run.snapshot.autoSummary && !run.countedAssessments.has(count.key)) {
+		run.snapshot.autoSummary.submitted += count.applied;
+		run.countedAssessments.add(count.key);
+		saveAutoSummary(run.snapshot);
+	}
+	run.submissionCount = undefined;
 	run.snapshot.submission = 'confirmed';
 	run.receiptToken = undefined;
 	if (run.snapshot.submitPolicy === 'auto') run.nextRevision = run.submissionRevision;
@@ -727,6 +772,8 @@ async function execute(run: ActiveRun) {
 			return;
 		}
 		data.pageNumber++;
+		data.pendingAssessments = undefined;
+		data.multiplePendingAssessments = undefined;
 		data.summary = emptyPageSummary();
 		data.submission = undefined;
 		data.currentQuestion = undefined;
@@ -780,7 +827,8 @@ export function startRun(request: StartRunRequest): RunSnapshot {
 		if (
 			previous.browserUid !== request.browserUid ||
 			previous.pageId !== request.pageId ||
-			previous.taskId !== request.taskId
+			previous.taskId !== request.taskId ||
+			previous.manualSubmitForMultiple !== request.manualSubmitForMultiple
 		)
 			throw new AnsweringError('COMMAND_INVALID');
 		return snapshot(requireRun(previous.runId));
@@ -805,19 +853,24 @@ export function startRun(request: StartRunRequest): RunSnapshot {
 		lastSeq: 0,
 		startedAt: now,
 		updatedAt: now,
+		autoSummary:
+			config.submitPolicy === 'auto' || config.listeningSubmitPolicy === 'auto' ? { submitted: 0 } : undefined,
 		summary: emptyPageSummary(),
 		taskUsage: emptyUsage()
 	};
 	const run: ActiveRun = {
 		snapshot: data,
 		config,
+		manualSubmitForMultiple: request.manualSubmitForMultiple === true,
 		taskId: request.taskId,
 		visited: new Map(),
+		countedAssessments: new Set(),
 		handled: new Map(),
 		results: new Map(),
 		abort: new AbortController()
 	};
 	runs.set(data.runId, run);
+	saveAutoSummary(data);
 	recentCommands.set(request.commandId, { ...request, runId: data.runId });
 	if (recentCommands.size > 50) {
 		const oldest = recentCommands.keys().next().value as string;
@@ -839,6 +892,11 @@ export function getBrowserRun(browserUid: string) {
 	browserId(browserUid);
 	const run = [...runs.values()].reverse().find(({ snapshot }) => snapshot.browserUid === browserUid);
 	return run ? snapshot(run) : undefined;
+}
+
+export function getLastAutoSummary(browserUid: string) {
+	browserId(browserUid);
+	return readAutoSummary(browserUid);
 }
 
 export async function openBrowser(browserUid: string) {
@@ -872,6 +930,7 @@ export function removeBrowser(browserUid: string) {
 		.then(async () => {
 			const active = getActiveRun();
 			if (active?.snapshot.browserUid === browserUid) await stopRun(active.snapshot.runId);
+			await flushAutoSummary();
 			await removeAnswerBrowser(browserUid);
 		})
 		.finally(() => browserRemovals.delete(browserUid));

@@ -1,5 +1,5 @@
 import type { Frame } from 'playwright-core';
-import { MAX_LISTENING_AUDIO_BYTES } from '@ocs-desktop/common';
+import { LISTENING_FETCH_TIMEOUT_MS, MAX_LISTENING_AUDIO_BYTES } from '@ocs-desktop/common';
 import type { ListeningAudio } from '@ocs-desktop/common';
 
 interface Player {
@@ -74,11 +74,11 @@ export async function fetchListeningAudio(
 	// 同源请求使用播放器所在页面已有的会话。跨域请求遵循浏览器的媒体站点策略。
 	const result = await source.frame
 		.evaluate(
-			async ({ url, limit }) => {
+			async ({ url, limit, timeout }) => {
 				const response = await fetch(url, {
 					credentials: 'same-origin',
 					redirect: 'error',
-					signal: AbortSignal.timeout(8000)
+					signal: AbortSignal.timeout(timeout)
 				});
 				const contentType = response.headers.get('content-type')?.split(';')[0];
 				if (
@@ -118,7 +118,7 @@ export async function fetchListeningAudio(
 					file.readAsDataURL(new Blob([bytes]));
 				});
 			},
-			{ url: source.url, limit: MAX_LISTENING_AUDIO_BYTES }
+			{ url: source.url, limit: MAX_LISTENING_AUDIO_BYTES, timeout: LISTENING_FETCH_TIMEOUT_MS }
 		)
 		// 页面内 fetch 因跨域/转址/超时 reject 时得到 undefined，交给下方无会话回退读取；
 		// 页面内明确返回 null（状态码/类型/大小不合法）则不回退。
@@ -132,7 +132,7 @@ export async function fetchListeningAudio(
 	const owner = httpsUrl(source.frame.url());
 	if (result === null || !url || !owner || url.origin === owner.origin || !isAudioHost(url)) return;
 	const controller = new AbortController();
-	const timer = setTimeout(() => controller.abort(), 8000);
+	const timer = setTimeout(() => controller.abort(), LISTENING_FETCH_TIMEOUT_MS);
 	const onAbort = () => controller.abort();
 	signal?.addEventListener('abort', onAbort, { once: true });
 	try {

@@ -1,6 +1,6 @@
 # OCS AGENT
 
-OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tree/a112afc7a0a0f8a9a5040e38366e1b548f5392e9)。在独立浏览器中打开练习，连接自己的智能体，即可识别题目、复核答案并回填。默认由你核对后提交，也可开启自动提交，在确认成功后继续下一任务点。听力题使用本机转写，可单独设置审核和提交方式。
+OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.1](https://github.com/ocsjs/ocs-desktop/tree/a112afc7a0a0f8a9a5040e38366e1b548f5392e9)。在专用浏览器中打开课程，连接自己的智能体，即可识别题目、复核并回填答案。阅读题可在同章内跨页查找原文，英语听力在本机转写。默认由你核对后提交，也可开启自动提交，逐份核对测验回执并继续翻页。
 
 [下载 Windows x64 版](https://github.com/Jiyun-abc/OCS-AGENT/releases/latest) · [安装与升级](#安装-windows-版) · [操作指南](docs/answering-v2.1.md)
 
@@ -12,20 +12,19 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 [OCS AGENT 更新日志](CHANGELOG.community.md) · [OCS Desktop 原版更新日志](CHANGELOG.md)
 
-## [v3.11.1-community.7](https://github.com/Jiyun-abc/OCS-AGENT/releases/tag/v3.11.1-community.7) · 2026-12-14
+## [v3.11.1-community.8](https://github.com/Jiyun-abc/OCS-AGENT/releases/tag/v3.11.1-community.8) · 2026-12-21
 
-- 新增「全局审核与提交」。在「高级设置」中，可以分别指定听力题如何回填、含听力的测验如何提交。
-- 改进提交按钮定位、评分页回执识别和连续翻页。遇到重复页面或无法确认的提交结果时，任务会停下并提示核查。
-- 修复 WorkBuddy HY4 Flash 免积分版在模型列表信息不全时误报「高」推理强度不可用的问题。
+- **跨页阅读**可按编号、篇名和摘录查找同一大标题下的前文。动态文稿可先在原文页点「仅识别」，再在同一标签中打开练习。
+- **多份测验**可从资料页开始，逐份确认提交后再切换任务标签。面板显示本次回填且已确认提交的题数和起止目录。
+- **题型与听力**新增排序题、阅读简答小题和章节翻译题支持。听力判断题可共用首题录音，单段最多 20 分钟、24 MiB。
+- 修复「待批阅」误判、听力回放框阻碍翻页和长页面提交按钮定位问题。详见[发行说明](RELEASE_NOTES.md)。
 
 ## 功能
 
-- Agent 答题：Codex、WorkBuddy、TRAE、OpenAI API、DeepSeek API
-- 题型：单选、多选、判断、填空、主观、连线、阅读理解、听力
-- 流程：识别、作答、复核、逐题审核、回填
-- 提交与翻页：默认人工提交。开启自动提交后，先核实回执，再检查同一卡片的剩余测验并继续翻页
-- 专用浏览器与超星登录态隔离；听力题本机转写
-- 用量统计与脱敏诊断导出
+- 可连接 Codex、WorkBuddy、TRAE、OpenAI API 和 DeepSeek API，支持独立复核、逐题审核和保留已有答案。
+- 支持单选、多选、判断、填空、主观、连线、排序、简答、翻译、阅读理解和听力。排序题可在审核时逐位调整。
+- 支持按题型设置审核方式，单独指定含听力测验的提交方式。多份测验无法区分表单时需逐份手动提交。
+- 专用浏览器隔离超星登录态。面板提供用量统计、自动答题摘要和脱敏诊断导出。
 
 ## 功能演示
 
@@ -43,7 +42,7 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 ## 安装 Windows 版
 
-升级前请退出旧版。安装版可直接安装新版，便携版请解压到新目录。沿用原应用数据目录，无需手动迁移。首次升级请检查[审核与提交](#审核与提交)中的听力设置。
+升级前请退出旧版。安装版可直接安装新版，便携版请解压到新目录。沿用原应用数据目录，无需手动迁移。此前已开启自动提交的用户，请先检查[审核与提交](#审核与提交)中的全局和听力设置。
 
 1. 在 [GitHub Releases](https://github.com/Jiyun-abc/OCS-AGENT/releases/latest) 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS AGENT 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
 2. 安装包自带 Electron、ScriptCat 扩展、听力转写用的 Python 及 `small.en` 模型。安装程序会检查原生运行库，必要时从 Microsoft 获取 Visual C++ 运行库，Windows 可能要求确认安装。用户无需另装 Node.js、pnpm、Python 或 uv。
@@ -51,7 +50,7 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 `-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。
 
-当前 Windows 版未签名。下载后请先[核对 SHA-256](#下载与代码签名)。如遇 Windows SmartScreen 提示，请核对文件来源和系统提示，遵守设备的安全策略。
+当前 Windows 版未签名，详见[未签名版本安装指南](docs/unsigned-install.md)。下载后请先[核对 SHA-256](#下载与代码签名)。如遇 Windows SmartScreen 提示，请核对文件来源和系统提示，遵守设备的安全策略。
 
 ## 连接智能体
 
@@ -79,6 +78,8 @@ OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧�
 
 ## 隐私与数据
 
+- 同章文稿索引仅用于当前浏览器标签。授权答题后，匹配的原文和听力转写文本会随相应题面发送给所选答题和复核服务。
+- 系统安全存储可用时，每个分身在本机加密保留最近一次自动答题摘要。恢复摘要不会恢复提交权限。
 - 源码与发布包不包含作者的账号、API Key、Cookie、超星登录态或本机路径。
 - 所有使用者均使用自己的超星账号和 Agent 账号。OpenAI 和 DeepSeek 的 API Key 仅加密保存在使用者本机。
 - 超星登录态保存在本机的专用浏览器 profile。Windows 下为 `%APPDATA%\OCS Desktop Community\answering\profiles`；macOS/Linux 为 Electron 对应的 userData 目录。
@@ -93,13 +94,13 @@ OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧�
 [最新发行版](https://github.com/Jiyun-abc/OCS-AGENT/releases/latest) 提供 Windows x64 安装包、便携包、完整源码包和 `SHA256SUMS.txt`。当前 Windows 安装包**未签名**。在下载目录运行以下命令，将输出与校验文件中同名文件的 SHA-256 对照。
 
 ```powershell
-Get-FileHash .\ocs-desktop-community-3.11.1-community.7-win-x64.exe -Algorithm SHA256
+Get-FileHash .\ocs-desktop-community-3.11.1-community.8-win-x64.exe -Algorithm SHA256
 ```
 
 还可使用 GitHub CLI 验证 GitHub Actions 构建来源。
 
 ```powershell
-gh attestation verify .\ocs-desktop-community-3.11.1-community.7-win-x64.exe --repo Jiyun-abc/OCS-AGENT
+gh attestation verify .\ocs-desktop-community-3.11.1-community.8-win-x64.exe --repo Jiyun-abc/OCS-AGENT
 ```
 
 完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。

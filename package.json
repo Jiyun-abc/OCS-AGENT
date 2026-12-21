@@ -1,7 +1,7 @@
 {
 	"name": "ocs-desktop",
-	"version": "3.11.1-community.7",
-	"description": "OCS AGENT · 超星练习答题、复核与提交助手",
+	"version": "3.11.1-community.8",
+	"description": "OCS AGENT · 超星章节练习助手，支持跨页阅读、听力转写、智能体答题与复核、多份测验逐份提交",
 	"packageManager": "pnpm@10.21.0",
 	"files": [
 		"lib",

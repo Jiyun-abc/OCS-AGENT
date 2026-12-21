@@ -1,0 +1,33 @@
+{
+  "section": {
+    "scope": ["demo", "session-1", "course-2", "class-1", "chapter-213"],
+    "cards": [
+      {"id": "c1", "indexed": true},
+      {"id": "c2", "indexed": true},
+      {"id": "c3", "indexed": true},
+      {"id": "c4", "indexed": true},
+      {"id": "c5", "indexed": true}
+    ]
+  },
+  "texts": [
+    {
+      "scope": ["demo", "session-1", "course-2", "class-1", "chapter-213"],
+      "card": "c1", "id": "doc1", "version": "v1", "complete": true, "role": "document",
+      "title": "Reading Skill-1: Intensive Reading (精读)", "refs": ["Reading Skill-1"],
+      "body": "In a close study of a short story, students first identify the main claim. They then examine each sentence and compare its wording with the original draft."
+    },
+    {
+      "scope": ["demo", "session-1", "course-2", "class-1", "chapter-213"],
+      "card": "c3", "id": "doc3", "version": "v1", "complete": true, "role": "document",
+      "title": "Critical Reading", "refs": ["Reading Skill-3"],
+      "body": "Critical readers often ask which facts support the author's conclusion. They check the quality of evidence and look for hidden assumptions."
+    }
+  ],
+  "groups": [
+    {
+      "scope": ["demo", "session-1", "course-2", "class-1", "chapter-213"],
+      "card": "c4", "id": "test-1", "series": "practice-1", "material": "title",
+      "title": "Intensive Reading", "cue": "（详见Reading Skill-1文稿）"
+    }
+  ]
+}

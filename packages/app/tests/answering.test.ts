@@ -96,6 +96,66 @@ describe('答题契约', () => {
 });
 
 describe('OpenAI Responses 接口', () => {
+	it('听力判断初答与复核传入相同转写，区分矛盾和证据不足，只接受布尔答案', async () => {
+		const transcript = '[1-3s] First the history. [4-6s] Now the steps.';
+		const item: QuestionSnapshot = {
+			...question,
+			kind: 'judgement',
+			stem: 'History comes AFTER the steps.',
+			options: [false, true].map((truth) => ({
+				id: String(truth),
+				text: truth ? '对' : '错',
+				truth,
+				attachmentIds: []
+			})),
+			listening: { audioId: 'local', transcript }
+		};
+		const base = { schemaVersion: ANSWERING_VERSION, questionId: item.questionId, kind: item.kind };
+		const responses = [
+			{
+				...base,
+				status: 'answered',
+				answer: { value: false },
+				rationale: '[1-3s] First the history.',
+				abstainReason: null
+			},
+			{ ...base, verdict: 'agree', reason: '[4-6s] Now the steps.', correctedAnswer: null },
+			{ ...base, status: 'abstain', answer: null, rationale: '未说明年份', abstainReason: '缺少年份' }
+		];
+		const transport = vi.fn<typeof fetch>().mockImplementation(
+			async () =>
+				new Response(
+					JSON.stringify({
+						status: 'completed',
+						output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(responses.shift()) }] }]
+					})
+				)
+		);
+		const provider = new OpenAIProvider('fixture-key', transport);
+		const signal = new AbortController().signal;
+		const { result } = await provider.answer('model', item, [], signal);
+		if (result.status !== 'answered') throw new Error('预期模拟服务返回答案');
+		expect(result.answer).toEqual({ value: false });
+		await expect(provider.verify('model', item, [], signal, result)).resolves.toMatchObject({ verdict: 'agree' });
+		await expect(provider.answer('model', { ...item, stem: '故事发生在去年。' }, [], signal)).resolves.toMatchObject({
+			result: { status: 'abstain', answer: null }
+		});
+		for (const [index, [, init]] of transport.mock.calls.entries()) {
+			const payload = JSON.parse(String(init?.body));
+			expect(JSON.parse(payload.input[0].content[0].text).question).toMatchObject({
+				listeningTranscript: transcript,
+				options: item.options
+			});
+			expect(payload.instructions).toContain('明确矛盾');
+			expect(payload.instructions).toContain('未提及');
+			expect(payload.instructions).not.toContain('逐空');
+			const field = index === 1 ? 'correctedAnswer' : 'answer';
+			expect(payload.text.format.schema.properties[field].anyOf[0].properties.value.type).toBe('boolean');
+		}
+		for (const invalid of [{ value: 'false' }, { value: 0 }, { optionId: 'A' }, false, { value: true, optionId: 'B' }])
+			expect(validAnswer(item, invalid)).toBe(false);
+	});
+
 	it('向模型传递连线题的两组数据，并按第一组的顺序验证答案', async () => {
 		const makeItem = (id: string) => ({ id, text: '项目 ' + id, attachmentIds: [] });
 		const matching: QuestionSnapshot = {
@@ -124,6 +184,32 @@ describe('OpenAI Responses 接口', () => {
 		expect(validAnswer(matching, { matches: ['A'] })).toBe(false);
 		expect(validAnswer(matching, { matches: ['A', 'C'] })).toBe(false);
 		expect(sameAnswer(answer, { matches: ['A', 'B'] })).toBe(false);
+		expect(validAnswer(matching, { matches: ['A', 'A'] })).toBe(true);
+	});
+
+	it('排序题要求模型返回有序且不重复的选项字母', async () => {
+		const sorting: QuestionSnapshot = {
+			...question,
+			kind: 'sorting',
+			options: ['A', 'B'].map((id) => ({ id, text: 'Item ' + id, attachmentIds: [] }))
+		};
+		const result = { ...envelope, kind: 'sorting', answer: { matches: ['B', 'A'] } };
+		const transport = vi.fn<typeof fetch>().mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					status: 'completed',
+					output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(result) }] }]
+				})
+			)
+		);
+		const provider = new OpenAIProvider('test-key', transport);
+		await expect(provider.answer('test-model', sorting, [], new AbortController().signal)).resolves.toMatchObject({
+			result
+		});
+		const payload = JSON.parse(String(transport.mock.calls[0][1]?.body));
+		expect(payload.instructions).toContain('从左到右');
+		expect(payload.text.format.schema.properties.answer.anyOf[0].properties.matches.items.enum).toEqual(['A', 'B']);
+		expect(validAnswer(sorting, { matches: ['A', 'A'] })).toBe(false);
 	});
 
 	it.each([
@@ -429,6 +515,94 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 			);
 			expect(snapshot.questions[0].options.map(({ text }) => text)).toEqual(['3', '4']);
 			expect(snapshot.questions[3]).toMatchObject({ kind: 'completion', stem: '按顺序填写', blanks: 2 });
+		} finally {
+			await page.close();
+		}
+	}, 15000);
+
+	const listeningSection = `<div class="TiMu" data="15">
+		<div class="Zy_TItle"><span class="newZy_TItle">【听力单选题】</span><audio preload="none" src="/talk.mp3"></audio></div>
+		<div class="readComprehensionQues"><div class="readCompreHensionItem">
+			<input type="hidden" name="readCompreHension-childType" value="0"><div class="clear">Which step?</div>
+			<ul><li><label><input type="radio" name="step">Carving</label></li>
+			<li><label><input type="radio" name="step">Binding</label></li></ul>
+		</div></div></div>`;
+	const judgement = (id: string, stem: string, yes = '对', no = '错') => `
+		<div class="TiMu" data="3" id="${id}">
+			<input type="hidden" id="answertype${id}" value="3">
+			<div class="Zy_TItle"><div class="clearfix"><span class="newZy_TItle">【判断题】</span>${stem}</div></div>
+			<ul><li><label><input type="radio" name="${id}"><span class="after">${yes}</span></label></li>
+			<li><label><input type="radio" name="${id}"><span class="after">${no}</span></label></li></ul>
+		</div>`;
+
+	it('独立判断题跨连线题共享表单首段听力，保留题图、选项真值和音源复检', async () => {
+		const page = await browser.newPage();
+		try {
+			const adapter = await load(
+				page,
+				`
+				<style>${secretFontFace}.glyphs{font-family:font-cxsecret,Arial}</style>
+				<form>${listeningSection}
+				<div class="TiMu" data="11"><input type="hidden" id="answertype2" value="11"><h3>连线题</h3></div>
+				${judgement('q1', '<span class="glyphs">The passage gives the history AFTER the steps.</span>')}
+				${judgement('q2', 'The example illustrates its long history.', 'A. False', 'B. True')}
+				${judgement('q3', '说话人并未提到装订。', '×', '√')}
+				${judgement('q4', 'Binding is the most important step.', '正确', '错误')}
+				</form><form>${judgement('other', '独立判断')}</form>`
+			);
+			const { page: snapshot, attachments } = await adapter.extract();
+			const [single, match, ...others] = snapshot.questions;
+			const [first, second, third, last, other] = others;
+			expect(single.listening?.audioId).toBeTruthy();
+			expect(match.kind).toBe('matching');
+			expect(match.listening).toBeUndefined();
+			expect(other.listening).toBeUndefined();
+			for (const q of [first, second, third, last]) {
+				expect(q.kind).toBe('judgement');
+				expect(q.unsupportedReason).toBeUndefined();
+				expect(q.listening).toEqual(single.listening);
+			}
+			expect(first.stem).toBe('');
+			expect(attachments[first.questionId][0].scope).toBe('stem');
+			expect(third.stem).toContain('并未');
+			for (const [q, value] of [
+				[first, false],
+				[second, true],
+				[third, false]
+			] as const) {
+				await expect(adapter.apply(snapshot.pageRevision, q.questionId, q.fingerprint, { value }, true)).resolves.toBe(
+					'applied'
+				);
+			}
+			expect(await page.locator('input:checked + .after').allTextContents()).toEqual(['错', 'B. True', '×']);
+			await page.locator('audio').evaluate((el) => el.setAttribute('src', '/another.mp3'));
+			await expect(
+				adapter.apply(snapshot.pageRevision, last.questionId, last.fingerprint, { value: false }, true)
+			).rejects.toMatchObject({ code: 'PAGE_STALE' });
+		} finally {
+			await page.close();
+		}
+	}, 15000);
+
+	it('不猜测多音源，不跨阅读材料共享，不覆盖本题音频，拒绝歧义选项', async () => {
+		const page = await browser.newPage();
+		try {
+			const adapter = await load(
+				page,
+				`
+				<form>${listeningSection}<audio preload="none" src="/other.mp3"></audio>${judgement('ambiguous', '听力判断')}</form>
+				<form>${listeningSection}<div class="TiMu" data="14"><h3>阅读理解</h3></div>${judgement('text', '阅读判断')}</form>
+				<form>${listeningSection}${judgement('local', '判断<audio preload="none" src="/local.mp3"></audio>')}</form>
+				${judgement('bad', '判断', '对', 'True')}`
+			);
+			const {
+				page: { questions: q }
+			} = await adapter.extract();
+			expect(q[1].unsupportedReason).toBe('QUESTION_AUDIO_UNAVAILABLE');
+			expect(q[4].listening).toBeUndefined();
+			expect(q[6].listening?.audioId).toBeTruthy();
+			expect(q[6].listening).not.toEqual(q[5].listening);
+			expect(q[7].unsupportedReason).toBe('QUESTION_TYPE_UNSUPPORTED');
 		} finally {
 			await page.close();
 		}
@@ -743,6 +917,75 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 				adapter.apply(snapshot.pageRevision, third.questionId, third.fingerprint, result.answer, true)
 			).rejects.toMatchObject({ code: 'PAGE_STALE' });
 			expect(await page.locator('#answerreading-3').inputValue()).toBe('');
+		} finally {
+			await page.close();
+		}
+	}, 15000);
+
+	it('同标签页切离听力，等待阅读简答编辑器，校验子题绑定和同步结果', async () => {
+		const page = await browser.newPage();
+		const child = (id: string, saved = '', name = id) => `
+			<div class="readCompreHensionItem">
+				<input type="hidden" name="readCompreHension-childType" value="4">
+				<input type="hidden" name="readCompreHension-childId" value="${id}">
+				<div class="clear">Question ${id}</div>
+				<ul itemId="${id}" data="12${id}" qtype="4"><li>
+					<iframe></iframe><textarea hidden id="answer12${id}" name="answer${name}">${saved}</textarea>
+				</li></ul>
+			</div>`;
+		try {
+			const adapter = await load(
+				page,
+				'<div class="testTit_status">待完成</div><div class="listeningItem"><h3>听力题</h3><audio src="/mock.mp3"></audio><input name="type1" type="hidden" value="2"><textarea></textarea></div>'
+			);
+			const { page: old } = await adapter.extract();
+			expect(old.questions[0].listening).toBeDefined();
+			await page.evaluate((children) => {
+				document.body.innerHTML = `<form id="form1" method="post"><div class="TiMu">
+					<div class="Zy_TItle"><div class="clearfix">Shared passage</div></div>
+					<div class="readComprehensionQues" data="12">${children}</div>
+				</div></form>`;
+				setTimeout(() => {
+					const instants: Record<string, unknown> = {};
+					for (const field of document.querySelectorAll('textarea')) {
+						const iframe = field.parentElement!.querySelector('iframe')!;
+						const body = iframe.contentDocument!.body;
+						body.contentEditable = 'true';
+						body.innerHTML = field.value;
+						instants[field.id] = {
+							body,
+							iframe,
+							textarea: field,
+							getContentTxt: () => body.innerText,
+							setContent: (html: string) => {
+								body.innerHTML = html;
+							},
+							sync: () => {
+								if (field.name !== 'answerc') field.value = body.innerHTML;
+							}
+						};
+					}
+					Object.assign(window, { UE: { instants } });
+				}, 750);
+			}, child('a') + child('b', 'manual') + child('c') + child('d', '', 'wrong'));
+			const { page: current } = await adapter.extract();
+			expect(current.taskId).not.toBe(old.taskId);
+			expect(current.receiptToken).toBeUndefined();
+			expect(current.questions).toHaveLength(4);
+			for (const q of current.questions) {
+				expect(q).toMatchObject({ kind: 'subjective', passage: 'Shared passage' });
+				expect(q.listening).toBeUndefined();
+			}
+			const apply = (i: number) => {
+				const q = current.questions[i];
+				return adapter.apply(current.pageRevision, q.questionId, q.fingerprint, { text: 'A < B' }, true);
+			};
+			await expect(apply(0)).resolves.toBe('applied');
+			await expect(page.locator('#answer12a').inputValue()).resolves.toBe('<p>A &lt; B</p>');
+			await expect(apply(1)).resolves.toBe('preserved');
+			await expect(page.locator('#answer12b').inputValue()).resolves.toBe('manual');
+			await expect(apply(2)).rejects.toMatchObject({ code: 'APPLY_UNCONFIRMED' });
+			expect(current.questions[3].unsupportedReason).toBe('QUESTION_CONTROLS_UNSUPPORTED');
 		} finally {
 			await page.close();
 		}
@@ -1148,6 +1391,88 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 		}
 	});
 
+	it('章节混合题等独立翻译和简答编辑器就绪后按题号回填，保留同为类型 4 的填空题', async () => {
+		const page = await browser.newPage();
+		const short = (id: number, name = id, label = '简答题') => `
+			<div class="TiMu newTiMu" data="4">
+				<div class="Zy_TItle"><i>${id}</i><div class="clearfix font-cxsecret">
+					<span class="newZy_TItle">【${label}】</span><p>Write a suitable topic sentence.</p>
+				</div></div>
+				<ul class="Zy_ulTk"><li><span>填写答案</span>
+					<textarea id="answer${id}" name="answer${name}"></textarea>
+				</li></ul>
+				<input type="hidden" id="answertype${id}" name="answertype${id}" value="4">
+			</div>`;
+		try {
+			const adapter = await load(
+				page,
+				`<form id="form1" method="post">${fixture.slice(0, fixture.indexOf('<div class="TiMu" id="q-fill"'))}
+					${short(4, 4, 'Translation')}${short(5, 5, 'Translation')}${short(6)}${short(7, 70)}
+					<div class="TiMu"><input type="hidden" id="answertype8" value="4">
+						<h3>【填空题】填写术语</h3><ul class="Zy_ulTk"><li><textarea name="answer8" id="answer8"></textarea></li></ul>
+					</div>
+				</form>`
+			);
+			await page.evaluate(() => {
+				setTimeout(() => {
+					const instants: Record<string, unknown> = {};
+					for (const field of document.querySelectorAll<HTMLTextAreaElement>('.newTiMu textarea')) {
+						field.style.display = 'none';
+						const iframe = document.createElement('iframe');
+						iframe.id = 'ue_' + field.id;
+						field.before(iframe);
+						const body = iframe.contentDocument!.body;
+						body.contentEditable = 'true';
+						instants[field.id] = {
+							body,
+							iframe,
+							textarea: field,
+							getContentTxt: () => body.textContent,
+							setContent: (html: string) => {
+								body.innerHTML = html;
+							},
+							sync: () => {
+								if (field.id !== 'answer6') field.value = body.innerHTML;
+							}
+						};
+					}
+					Object.assign(window, { UE: { instants } });
+				}, 650);
+			});
+			const { page: snapshot } = await adapter.extract();
+			expect(snapshot.questions.map((q) => q.kind)).toEqual([
+				'single',
+				'multiple',
+				'judgement',
+				'subjective',
+				'subjective',
+				'subjective',
+				'subjective',
+				'completion'
+			]);
+			expect(snapshot.questions.filter((q) => q.unsupportedReason)).toEqual([snapshot.questions[6]]);
+			expect(snapshot.questions[6].unsupportedReason).toBe('QUESTION_CONTROLS_UNSUPPORTED');
+			const apply = (index: number, text: string) => {
+				const q = snapshot.questions[index];
+				return adapter.apply(snapshot.pageRevision, q.questionId, q.fingerprint, { text }, true);
+			};
+			await expect(apply(4, 'Second')).resolves.toBe('applied');
+			await expect(apply(3, 'A < B\nNext')).resolves.toBe('applied');
+			await expect(page.locator('#answer4').inputValue()).resolves.toBe('<p>A &lt; B</p><p>Next</p>');
+			await expect(page.locator('#answer5').inputValue()).resolves.toBe('<p>Second</p>');
+			await expect(apply(5, 'Unsaved')).rejects.toMatchObject({ code: 'APPLY_UNCONFIRMED' });
+			const { page: next } = await adapter.extract();
+			expect(next.questions.slice(3, 6).map((q) => q.existingAnswerComplete)).toEqual([true, true, false]);
+			const saved = next.questions[3];
+			await expect(
+				adapter.apply(next.pageRevision, saved.questionId, saved.fingerprint, { text: 'Replace' }, true)
+			).resolves.toBe('preserved');
+			expect(await page.locator('#answer8').inputValue()).toBe('');
+		} finally {
+			await page.close();
+		}
+	}, 15000);
+
 	it('回填主观题的文本框、内容编辑区和 UEditor，保留原答案并同步表单', async () => {
 		const page = await browser.newPage();
 		try {
@@ -1349,6 +1674,84 @@ describe.skipIf(!testBrowserPath)('超星离线页面适配', () => {
 			]);
 			const { page: after } = await adapter.extract();
 			expect(after.questions[0].existingAnswer).toBe(true);
+		} finally {
+			await page.close();
+		}
+	});
+
+	it('章节排序按页面顺序同步 Chosen、原生下拉框和隐藏答案，拒绝不完整或重复的排列', async () => {
+		const page = await browser.newPage();
+		const ids = [...'ABCDEF'];
+		const options = ids.map((id) => `<option value="${id}"> ${id}</option>`).join('');
+		const sort = (qid: number, count = ids.length) => `
+			<div class="TiMu newTiMu" data="13">
+				<div class="Zy_TItle"><div class="clearfix">
+					<span class="newZy_TItle">【排序题】</span>Arrange in sequence.
+				</div></div>
+				<div class="newSort beautiSelect">
+					<ul class="sortQuesOption">${ids
+						.map((id) => `<li><div><i>${id}.</i><span><p>Item ${id}</p></span></div></li>`)
+						.join('')}</ul>
+					<ul class="sortQuesSelect">${ids
+						.slice(0, count)
+						.map(
+							() => `
+						<li><span class="matchSelect">
+							<select name="dept" class="dept_select" style="display:none">
+								<option value="-"> -</option>${options}
+							</select>
+							<div class="chosen-container"><a class="chosen-single"><span>-</span></a></div>
+						</span></li>`
+						)
+						.join('')}</ul>
+					<input type="hidden" name="answer${qid}" id="answer${qid}">
+					<input type="hidden" name="answertype${qid}" id="answertype${qid}" value="13">
+				</div>
+			</div>`;
+		try {
+			const adapter = await load(
+				page,
+				`
+				<form id="form1" method="post">${sort(11)}${sort(12)}${sort(13, 5)}</form>
+				<script>
+					window.jQuery = node => ({trigger(event) {
+						if (event === 'chosen:updated') {
+							node.parentElement.querySelector('.chosen-single span').textContent = node.value;
+						}
+					}});
+					document.querySelectorAll('select')[6].value = 'B';
+				</script>`
+			);
+			const { page: snapshot } = await adapter.extract();
+			const [q, partial, broken] = snapshot.questions;
+			expect(q).toMatchObject({ kind: 'sorting', existingAnswer: false, unsupportedReason: undefined });
+			expect(q.options.map(({ id, text }) => [id, text])).toEqual(ids.map((id) => [id, 'Item ' + id]));
+			expect(broken.unsupportedReason).toBe('QUESTION_CONTROLS_UNSUPPORTED');
+			const apply = (item: QuestionSnapshot, matches: string[]) =>
+				adapter.apply(snapshot.pageRevision, item.questionId, item.fingerprint, { matches }, true);
+			for (const invalid of ['ABCDEFZ', 'ABC', 'AABCDE', 'ABCDEZ']) {
+				await expect(apply(q, [...invalid])).rejects.toMatchObject({ code: 'PAGE_STALE' });
+			}
+			const order = [...'FBDCEA'];
+			await expect(apply(partial, order)).resolves.toBe('partial');
+			await expect(apply(q, order)).resolves.toBe('applied');
+			const first = page.locator('.TiMu').first();
+			expect(await first.locator('.chosen-single span').allTextContents()).toEqual(order);
+			expect(
+				await first.locator('select').evaluateAll((nodes) => nodes.map((el) => (el as HTMLSelectElement).value))
+			).toEqual(order);
+			expect(await page.locator('#answer11').inputValue()).toBe(order.join(''));
+			expect(await page.locator('#answer12').inputValue()).toBe('');
+			const { page: again } = await adapter.extract();
+			expect(again.questions.map((item) => item.existingAnswerComplete)).toEqual([true, false, false]);
+			const saved = again.questions[0];
+			await expect(
+				adapter.apply(again.pageRevision, saved.questionId, saved.fingerprint, { matches: ids }, true)
+			).resolves.toBe('preserved');
+			await page.locator('#answer11').evaluate((el) => {
+				(el as HTMLInputElement).value = 'ABCDEF';
+			});
+			expect((await adapter.extract()).page.questions[0].existingAnswerComplete).toBe(false);
 		} finally {
 			await page.close();
 		}

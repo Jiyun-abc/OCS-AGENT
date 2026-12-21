@@ -1,6 +1,6 @@
 # 隐私政策
 
-最后更新：2026-12-08
+最后更新：2026-12-21
 
 OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 OCS、OpenAI、DeepSeek、腾讯、TRAE、超星均无隶属关系。
 
@@ -16,6 +16,7 @@ OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 
 | OpenAI API Key   | 应用数据目录 `answering/openai.key`      | 使用 Electron safeStorage（Windows DPAPI 等）加密 |
 | DeepSeek API Key | 应用数据目录 `answering/deepseek.key`    | 使用 Electron safeStorage（Windows DPAPI 等）加密 |
 | 超星登录态       | 应用数据目录 `answering/profiles/<hash>` | 专用 Chromium profile，仅本机使用                 |
+| 自动答题摘要 | 应用数据目录 `answering/profiles/<hash>/ocs-last-summary` | 系统安全存储可用时加密保存各分身最近一次的起止目录和答题统计，删除分身时一并清理 |
 | Codex 登录       | 用户主目录 `~/.codex`                    | 由官方 Codex CLI 管理                             |
 | WorkBuddy 登录   | 用户主目录 `~/.ocs-workbuddy-code`       | OCS 专用 CLI 配置目录                             |
 | TRAE 登录        | 用户主目录 `~/.ocs-trae-code`            | OCS 专用 CLI 配置目录                             |
@@ -24,7 +25,7 @@ OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 
 
 ## 发送给第三方智能体的数据
 
-只有在你勾选“允许发送题面数据”并开始答题后，本软件才会把当前任务中待答题的题干、选项、题图、听力转写文本以及必要的提示词发送给你选择的智能体服务：
+只有在你勾选“允许发送题面数据”并开始答题后，本软件才会把当前任务中待答题的题干、选项、题图、匹配到的同页或同章前页阅读原文、听力转写文本以及必要的提示词发送给你选择的答题和复核服务：
 
 - Codex / OpenAI API：发送给 OpenAI
 - DeepSeek API：发送给 DeepSeek

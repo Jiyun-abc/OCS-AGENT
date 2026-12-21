@@ -238,6 +238,42 @@ it('WorkBuddy 只读取一次终态积分，并保留校验失败请求的已报
 	});
 });
 
+it('听力填空初答和复核均传递长转写全文，按顺序返回二十个空位', async () => {
+	const transcript = '[0.0-4.0s] Start\n' + 'word '.repeat(3000) + '[604.0-606.7s] End';
+	const question: QuestionSnapshot = {
+		questionId: 'listening-fill',
+		kind: 'completion',
+		stem: '【填空题】Listen and fill in the blanks.',
+		blanks: 20,
+		listening: { audioId: 'local-only', transcript },
+		options: [],
+		attachments: [],
+		fingerprint: 'hash',
+		existingAnswer: false
+	};
+	const provider = new WorkBuddyProvider({ executable: 'codebuddy', args: [] });
+	const signal = new AbortController().signal;
+	const base = { schemaVersion: ANSWERING_VERSION, questionId: question.questionId, kind: question.kind };
+	const blanks = Array.from({ length: 20 }, (_, index) => 'word' + index);
+	const initial = runWithResult({
+		subtype: 'success',
+		result: JSON.stringify({ ...base, status: 'answered', answer: { blanks }, rationale: 'ok', abstainReason: null })
+	});
+	const { result } = await provider.answer('hy3', question, [], signal);
+	if (result.status !== 'answered') throw new Error('应返回填空答案');
+	expect(result.answer).toEqual({ blanks });
+	const review = runWithResult({
+		subtype: 'success',
+		result: JSON.stringify({ ...base, verdict: 'agree', correctedAnswer: null, reason: 'ok' })
+	});
+	await expect(provider.verify('hy3', question, [], signal, result)).resolves.toMatchObject({ verdict: 'agree' });
+	for (const input of [initial, review]) {
+		const sent = JSON.parse(input.mock.calls[0][0].message.content[0].text).question;
+		expect(sent).toMatchObject({ kind: 'completion', blanks: 20, listeningTranscript: transcript });
+		expect(sent).not.toHaveProperty('listening');
+	}
+});
+
 it('将所选模型和测试内容交给本地 CLI，不继承 API Key 或自定义端点', async () => {
 	vi.stubEnv('CODEBUDDY_API_KEY', 'unused-api-key');
 	vi.stubEnv('CODEBUDDY_BASE_URL', 'https://example.test');

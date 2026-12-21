@@ -13,15 +13,17 @@ import { isRecord, validAnswer } from '@ocs-desktop/common';
 import { QuestionCapture } from './capture';
 import { fetchListeningAudio, resolveListeningAudio } from './listening';
 import type { AudioSource } from './listening';
+import { readingCandidates, sharesReading } from './reading';
+import { ChapterReading } from './chapter-reading';
+import type { ReadingLink, ReadingPosition } from './chapter-reading';
 import { SubmissionHistory } from './submission-history';
 
 const questionRoot =
 	':is(.questionLi, .TiMu, [id^="sigleQuestionDiv"], .readComprehensionQues .readCompreHensionItem, .listenComprehensionItem, .listeningComprehensionItem, .listeningCompreHensionItem, .listenCompreHensionItem, .listeningItem)';
 const leafQuestions = `${questionRoot}:not(:has(${questionRoot}))`;
 const questionRoots = `${leafQuestions}:visible`;
-const pendingTest = '.testTit_status:not(.testTit_status_complete):visible';
-const completedTest = '.testTit_status_complete:visible';
-const testStatus = `${pendingTest}, ${completedTest}`;
+const statusSelector = ':is(.testTit_status, .testTit_status_complete)';
+const testStatus = `${statusSelector}:visible`;
 const submitControl = ':is(.btnSubmit, .ZY_sub [onclick*="btnBlueSubmit"])';
 const submitButton = `${submitControl}:visible`;
 const workPopup = '#workpop:visible, #confirmSubWin:visible';
@@ -32,6 +34,13 @@ const pagerAction = ':is(button, a, [role="button"], .prev_next.next)';
 // 已知的非测验任务内容，沿用 OCS 脚本 searchJob 的页面信号。
 const nonAssessmentContent = ':is(#video, #audio, #img.imglook, .swiper-container, #hyperlink):visible';
 const nonAssessmentModules = new Set(['insertbook', 'insertdoc', 'insertflash', 'insertaudio', 'insertvideo']);
+const materialModulePath =
+	/\/ananas\/modules\/(?:video|richvideo|cxvideo|erya|audio|pdf|doc|innerbook|flash|downloadfile)\//i;
+const questionAudioPath =
+	/^\/ananas\/(?:common-modules\/audioplay\/audioplay\.html|modules\/audio\/(?:index\.html)?)$/i;
+const workModulePath = /\/(?:ananas\/modules\/work|mooc-ans\/api\/work)(?:\/|$)/i;
+const discussionModulePath = /^\/ananas\/modules\/insertbbs\/(?:index\.html)?$/i;
+const chapterDiscussionPath = /^\/mooc-ans\/bbscircle\/chapter\/?$/i;
 const chaoxingDomains = [
 	'chaoxing.com',
 	'xueyinonline.com',
@@ -73,12 +82,28 @@ const assessmentIds = [...assessmentIdentityIds, 'jobid', 'taskid'];
 const coursePositionIds = ['knowledgeid', 'chapterid', 'cardid'];
 const courseParams = [...coursePositionIds, 'courseid', 'clazzid', 'classid', 'num', 'cardnum'];
 
-type CoursePosition = { id: string; position: string; cardUrl: string };
+type CoursePosition = {
+	reading?: ReadingPosition;
+	id: string;
+	chapter: string;
+	position: string;
+	cardUrl: string;
+	nextTab?: string;
+	location: PageSnapshot['location'];
+};
 type FrameAssessment = {
 	key: string;
 	formIds: string;
 	formAction?: string;
 	identity?: string | null;
+	jobId?: string | null;
+};
+
+type PendingAssessment = {
+	frame: Frame;
+	assessment: FrameAssessment;
+	jobId?: string;
+	order: number[];
 };
 
 type SubmissionReceipt = {
@@ -91,10 +116,13 @@ type SubmissionReceipt = {
 	frameUrl: string;
 	marker: ElementHandle<HTMLElement | SVGElement>;
 	signatures: string[];
+	sharedPassages?: Map<number, string | ReadingLink>;
 	answerStates: (string | undefined)[];
 	scope: string;
 	assessment: FrameAssessment;
 	jobId?: string;
+	separateAssessments: boolean;
+	sequence?: PendingAssessment[];
 	attempted?: boolean;
 	confirmed?: boolean;
 	confirmedFromHistoryOrResponse?: boolean;
@@ -106,6 +134,7 @@ type CapturedQuestion = {
 	index: number;
 	signature: string;
 	snapshot: QuestionSnapshot;
+	sharedPassage?: string | ReadingLink;
 	audio?: AudioSource;
 };
 
@@ -214,6 +243,7 @@ async function frameAssessment(frame: Frame): Promise<FrameAssessment> {
 		Array.from(new URL(address).searchParams, ([name, value]) => [name.toLowerCase(), value.trim()]);
 	const sources = [formAction ? parameters(formAction) : [], parameters(frame.url()), fields];
 	const ids = sources.flat();
+	const jobs = new Set(ids.filter(([name, value]) => name === 'jobid' && value).map(([, value]) => value));
 	let identity: FrameAssessment['identity'];
 	for (const name of assessmentIdentityIds) {
 		const values = new Set(ids.filter(([key, value]) => key === name && value).map(([, value]) => value));
@@ -236,12 +266,20 @@ async function frameAssessment(frame: Frame): Promise<FrameAssessment> {
 		key: JSON.stringify(addresses.map(({ key }) => key)),
 		formIds: fields.length ? JSON.stringify(fields) : '',
 		formAction,
+		jobId: jobs.size > 1 ? null : [...jobs][0],
 		identity
 	};
 }
 
 function assessmentFrameKey(assessment: FrameAssessment, signatures: string[]) {
 	return JSON.stringify([assessment.key, assessment.identity ?? signatures]);
+}
+
+function submissionTarget(frame: Frame, action: string) {
+	const target = new URL(action);
+	return target.origin === new URL(frame.url()).origin && /\/work\/addStudentWorkNewWeb\/?$/i.test(target.pathname)
+		? target
+		: undefined;
 }
 
 async function questionSignatures(roots: Locator, count: number) {
@@ -253,8 +291,35 @@ async function questionSignatures(roots: Locator, count: number) {
 	return questions.map(({ signature }) => signature);
 }
 
+// 「查看作业」待批阅页仍含 TiMu 和只读阅读小题，且没有完成样式。只认状态栏和作答记录，
+// 不在题干中搜索关键字。状态和表单冲突时既不能确认回执，也不能再次提交。
+function readTestStatus(nodes: Element[] | Element, submitSelector: string) {
+	const markers = Array.isArray(nodes) ? nodes : [nodes];
+	if (markers.length !== 1) return { count: markers.length, completed: false, pending: markers.length };
+	const marker = markers[0];
+	if (!marker.isConnected || !marker.getClientRects().length || getComputedStyle(marker).visibility !== 'visible')
+		return { count: 0, completed: false, pending: 0 };
+	if (marker.classList.contains('testTit_status_complete')) return { count: 1, completed: true, pending: 0 };
+	const label = marker.textContent?.replace(/\s+/g, '') ?? '';
+	if (!/^(?:待批阅|待批改|待评分|已提交)$/.test(label)) return { count: 1, completed: false, pending: 1 };
+	const doc = marker.ownerDocument;
+	const record = doc.querySelector<HTMLInputElement>('input[type="hidden"]#answerId')?.value.trim();
+	const question = ':is(.TiMu, .questionLi, [id^="sigleQuestionDiv"])';
+	const fields =
+		':is(textarea, [contenteditable="true"], input:not([type="hidden"]), select, [name$="-childType"], [id^="answertype"])';
+	const editable = doc.querySelector(
+		`${submitSelector}, form#form1[action*="addStudentWorkNewWeb"], ${question} ${fields}`
+	);
+	const completed = !!record && record !== '0' && !!doc.querySelector('.myAnswerBx, .newAnswerBx') && !editable;
+	return { count: 1, completed, pending: 0 };
+}
+
+function testState(frame: Frame) {
+	return frame.locator(testStatus).evaluateAll(readTestStatus, submitControl);
+}
+
 async function isCompletedTest(frame: Frame) {
-	return (await frame.locator(completedTest).count()) === 1 && !(await frame.locator(pendingTest).count());
+	return (await testState(frame)).completed;
 }
 
 function withinFrame(frame: Frame, container: Frame) {
@@ -282,8 +347,43 @@ function submissionConfirmation(control: Element | null): control is HTMLElement
 	);
 }
 
+// 多层 iframe 缩放后，浏览器试点使用的顶层坐标可能落入导航栏或另一份测验。
+// 从按钮中心逐层核对实际命中的节点。跨域、遮挡或不可用时绝不据此放行。
+function submissionPoint(control: Element, center: boolean) {
+	if (center) control.scrollIntoView({ block: 'center', inline: 'center' });
+	const rect = control.getBoundingClientRect();
+	let x = rect.left + rect.width / 2;
+	let y = rect.top + rect.height / 2;
+	const positions = [rect.width, rect.height];
+	for (let node = control; ; ) {
+		const doc = node.ownerDocument;
+		const view = doc.defaultView;
+		if (
+			!view ||
+			!node.isConnected ||
+			node.closest(':disabled, [disabled], [aria-disabled="true"], [inert], .disabled') ||
+			view.getComputedStyle(node).pointerEvents === 'none' ||
+			!node.contains(doc.elementFromPoint(x, y))
+		)
+			return;
+		for (let parent: Element | null = node; parent; parent = parent.parentElement) {
+			const style = view.getComputedStyle(parent);
+			if (style.opacity === '0' || style.visibility !== 'visible') return;
+		}
+		positions.push(x, y);
+		if (view === view.top) return positions.join(',');
+		const frame = view.frameElement as HTMLIFrameElement | null;
+		if (!frame || !frame.offsetWidth || !frame.offsetHeight) return;
+		const bounds = frame.getBoundingClientRect();
+		const style = frame.ownerDocument.defaultView!.getComputedStyle(frame);
+		x = bounds.left + ((frame.clientLeft + parseFloat(style.paddingLeft) + x) * bounds.width) / frame.offsetWidth;
+		y = bounds.top + ((frame.clientTop + parseFloat(style.paddingTop) + y) * bounds.height) / frame.offsetHeight;
+		node = frame;
+	}
+}
+
 // 等待时只试点，不排队真实点击。每次从 locator 重新取得控件，兼容禁用期间的节点替换。
-async function readyControl(locator: Locator, deadline: number) {
+async function readyControl(locator: Locator, deadline: number, purpose: 'navigation' | 'submission' = 'navigation') {
 	const remaining = deadline - Date.now();
 	if (remaining <= 0 || (await locator.count()) !== 1) return;
 	const control = await locator.elementHandle({ timeout: Math.min(remaining, 300) }).catch(() => null);
@@ -298,7 +398,15 @@ async function readyControl(locator: Locator, deadline: number) {
 		)
 			return control;
 	} catch {
-		// 尚被遮挡、动画未结束或节点已经更换。
+		// 仅提交控件允许在试点失败后按 DOM 复核。两次命中位置和节点都须一致。
+		if (purpose === 'submission' && Date.now() + 60 < deadline) {
+			const point = await control.evaluate(submissionPoint, true).catch(() => undefined);
+			if (point) {
+				await new Promise((resolve) => setTimeout(resolve, 60));
+				if (Date.now() < deadline && point === (await control.evaluate(submissionPoint, false).catch(() => undefined)))
+					return control;
+			}
+		}
 	}
 	await control.dispose().catch(() => {});
 }
@@ -325,7 +433,7 @@ function matchesSubmissionTarget(url: URL, target: URL) {
  */
 function inspectQuestion(
 	root: Element,
-	command?: { signature: string; answer: AnswerValue; preserveAnswers: boolean; expiresAt: number }
+	command?: { signature: string; answer: AnswerValue; preserveAnswers: boolean; expiresAt: number; linked?: boolean }
 ) {
 	const visible = (el: Element) =>
 		el.isConnected &&
@@ -344,24 +452,43 @@ function inspectQuestion(
 	);
 	const questionContainer = ':is(.questionLi, .TiMu, [id^="sigleQuestionDiv"])';
 	const audioGroup = listeningGroup ?? passageRoot ?? root.parentElement?.closest(questionContainer) ?? root;
-	const players = Array.from(
-		audioGroup.querySelectorAll<HTMLAudioElement | HTMLIFrameElement>('audio, iframe[src]')
-	).filter((element) => {
+	const audioPlayers = (scope: Element) =>
+		Array.from(scope.querySelectorAll<HTMLAudioElement | HTMLIFrameElement>('audio, iframe[src]')).filter((element) => {
+			if (element.closest('[hidden]')) return false;
+			if (element instanceof HTMLAudioElement) return true;
+			try {
+				const url = new URL(element.src);
+				return (
+					visible(element) &&
+					/(?:^|\/)ananas\/(?:modules\/audio(?:\/|$)|common-modules\/audioplay\/audioplay\.html$)/i.test(url.pathname)
+				);
+			} catch {
+				return false;
+			}
+		});
+	const localPlayers = audioPlayers(audioGroup).filter((element) => {
 		const container = element.closest(questionContainer);
-		if (element.closest('[hidden]') || (container && !container.contains(audioGroup) && container !== root))
-			return false;
-		if (element instanceof HTMLAudioElement) return true;
-		try {
-			const url = new URL(element.src);
-			return (
-				visible(element) &&
-				/(?:^|\/)ananas\/(?:modules\/audio(?:\/|$)|common-modules\/audioplay\/audioplay\.html$)/i.test(url.pathname)
-			);
-		} catch {
-			return false;
-		}
+		return !container || container.contains(audioGroup) || container === root;
 	});
-	const player = players.length === 1 ? players[0] : undefined;
+	// 章节听力测验会把判断题拆到独立大题，中间还可能有连线题。只复用同一表单开头
+	// 明示的听力材料，避免把另一份测验、阅读材料或多个播放器中的任意一个绑定到判断题。
+	const sharedPlayers = () => {
+		if (audioGroup !== root || reading || listeningGroup || !root.matches('.TiMu[data="3"]')) return;
+		const form = root.closest('form');
+		if (!form) return;
+		const [first, ...rest] = Array.from(form.querySelectorAll(questionContainer)).filter(visible);
+		if (
+			!first?.matches('.TiMu') ||
+			!/^【听力/.test(first.querySelector('.Zy_TItle .newZy_TItle')?.textContent?.trim() ?? '') ||
+			!rest.includes(root) ||
+			!rest.every((item) => item.matches('.TiMu[data="11"], .TiMu[data="3"]'))
+		)
+			return;
+		const candidates = audioPlayers(form);
+		return candidates.length === 1 && first.contains(candidates[0]) ? candidates : [];
+	};
+	const players = localPlayers.length ? localPlayers : sharedPlayers();
+	const player = players?.length === 1 ? players[0] : undefined;
 	const sources =
 		player instanceof HTMLAudioElement ? player.querySelectorAll<HTMLSourceElement>('source[src]') : undefined;
 	const playerUrl =
@@ -372,7 +499,7 @@ function inspectQuestion(
 	const namedListening = Array.from(audioGroup.querySelectorAll('.type_tips, .mark_name, .Zy_Tit1, .Zy_TItle')).some(
 		(element) => /^(?:\s*\d+[.、)）]?\s*)?[【[(（]?听力(?:题|理解)/.test(element.textContent?.trim() ?? '')
 	);
-	const listening = !!listeningGroup || !!players.length || namedListening;
+	const listening = !!listeningGroup || players !== undefined || namedListening;
 	// 超星也会给普通题面加上该类，按元素生效的字体族决定是否截图。
 	const customFont = (element: Element) =>
 		getComputedStyle(element)
@@ -461,13 +588,17 @@ function inspectQuestion(
 	const chapterQuestionId = /^answertype(\d+)$/.exec(typeField?.id ?? '')?.[1];
 	// 超星的听力与阅读理解共用子题结构。子题控件 ID 含父题号，表单字段名只含子题号。
 	const item = reading && type === '2' ? root.querySelector<HTMLElement>('ul[qtype="2"][data][itemid]') : null;
-	const itemId = item?.getAttribute('itemid');
+	// 阅读简答子题用 qtype=4 和单个 UEditor，普通填空题也可能使用类型 4。
+	const readingShort = reading && type === '4' ? root.querySelector('ul[qtype="4"][itemid]') : null;
+	const readingItem = item ?? readingShort;
+	const itemId = readingItem?.getAttribute('itemid');
 	const parentId = readingGroup?.getAttribute('data');
-	const readingFill =
+	const validReadingItem =
 		!!itemId &&
 		!!parentId &&
-		item?.getAttribute('data') === parentId + itemId &&
+		readingItem?.getAttribute('data') === parentId + itemId &&
 		root.querySelector<HTMLInputElement>('input[name="readCompreHension-childId"]')?.value === itemId;
+	const readingFill = !!item && validReadingItem;
 	const fillId = readingFill ? parentId + itemId : chapterQuestionId;
 	const fillCount = readingFill
 		? list<HTMLInputElement>('input[type="hidden"][id^="blankNum"]').find((input) => input.id === 'blankNum' + fillId)
@@ -476,10 +607,23 @@ function inspectQuestion(
 		: null;
 	const fillRows = fillCount ? list<HTMLElement>('.blankItemDiv') : [];
 	const chapterFill = !!item || (!!fillCount && fillRows.length > 0);
+	// 章节独立简答、翻译和普通填空都可能是类型 4。独立简答由题型标签和单题答案区标明，
+	// UEditor 初始化前可见的 textarea 只是提交字段，不能当作普通填空直接写入。
+	const chapterShort =
+		!reading &&
+		!listening &&
+		type === '4' &&
+		chapterQuestionId &&
+		!fillCount &&
+		!root.querySelector('.blankItemDiv') &&
+		/^(?:\d+[.、]?\s*)?【\s*(?:简答题|翻译题|Translation)\s*】/i.test(text(title ?? null))
+			? root.querySelector('ul.Zy_ulTk')
+			: null;
+	const shortAnswer = readingShort ?? chapterShort;
 	// 作业和测验的每一空放在独立的编辑区，可能在 iframe 内编辑、由外层 textarea 提交。
 	const fillArea = '.textDIV, .eidtDiv';
 	const examRows =
-		!reading && !chapterFill && (type === '2' || type === '4')
+		!reading && !chapterShort && !chapterFill && (type === '2' || type === '4')
 			? list<HTMLElement>(fillArea).filter(
 					(row) => visible(row) && !title?.contains(row) && !row.querySelector(fillArea)
 			  )
@@ -489,8 +633,9 @@ function inspectQuestion(
 		(type === '4' || examRows.length > 1 || namedFill) &&
 		examRows.some((row) => row.querySelector('iframe, input[type="text"], input:not([type])'));
 	const subjective =
-		['2', '5', '6', '7', '9', '10'].includes(type ?? '') &&
-		!(type === '2' && (chapterFill || examFill || namedFill || blanks.length > 1));
+		!!shortAnswer ||
+		(['2', '5', '6', '7', '9', '10'].includes(type ?? '') &&
+			!(type === '2' && (chapterFill || examFill || namedFill || blanks.length > 1)));
 	const kind: QuestionSnapshot['kind'] =
 		type === '0'
 			? 'single'
@@ -500,6 +645,8 @@ function inspectQuestion(
 			? 'judgement'
 			: type === '11'
 			? 'matching'
+			: type === '13'
+			? 'sorting'
 			: subjective
 			? 'subjective'
 			: type === '2' || type === '4'
@@ -545,6 +692,27 @@ function inspectQuestion(
 	const mediaSelector = 'img, video, audio, iframe, object, embed, canvas, svg, math';
 	const possibleFields = list<HTMLTextAreaElement>('textarea[name]');
 	const savedSubjective = editor?.textarea ?? (possibleFields.length === 1 ? possibleFields[0] : undefined);
+	const shortFieldId = chapterShort ? chapterQuestionId : validReadingItem ? parentId + itemId : undefined;
+	const validShortField =
+		!!shortAnswer &&
+		!!shortFieldId &&
+		!!savedSubjective &&
+		possibleFields.length === 1 &&
+		possibleFields[0] === savedSubjective &&
+		shortAnswer.contains(savedSubjective) &&
+		savedSubjective.id === 'answer' + shortFieldId &&
+		savedSubjective.name === 'answer' + (chapterShort ? chapterQuestionId : itemId) &&
+		!!savedSubjective.form?.contains(root) &&
+		(!chapterShort || savedSubjective.form.elements.namedItem(savedSubjective.name) === savedSubjective) &&
+		!savedSubjective.matches(':disabled, [readonly]');
+	const shortAnswerReady =
+		validShortField &&
+		(editor
+			? !!editor.iframe &&
+			  shortAnswer.contains(editor.iframe) &&
+			  editor.iframe.contentDocument?.body === editor.body &&
+			  (!chapterShort || (visible(editor.iframe) && editor.textarea === savedSubjective))
+			: !chapterShort && !shortAnswer.querySelector('iframe') && textArea === savedSubjective);
 	const subjectiveContent = (html: string) => {
 		const template = owner.createElement('template');
 		template.innerHTML = html.replace(/<\/(?:div|p)>|<br\s*\/?>/gi, ' ');
@@ -556,6 +724,7 @@ function inspectQuestion(
 	const savedEditorContent = () => subjectiveContent(savedSubjective?.value ?? '');
 	const hasSubjectiveAnswer = () => !!(cleanFillText(readSubjective()) || editorContent() || savedEditorContent());
 	const subjectiveComplete = () => {
+		if (shortAnswer && editor) return !!editorContent() && editorContent() === savedEditorContent();
 		const form = owner.querySelector('form#form1[method="post" i]');
 		if (editableField) {
 			// 有可核对的同步字段时保持严格校验；没有同步 textarea 的纯 contenteditable 由平台 JS 读取，
@@ -592,7 +761,11 @@ function inspectQuestion(
 		if (editor) {
 			writeEditor(editor, input);
 			const withoutWhitespace = (text: string) => text.replace(/\s/g, '');
-			return !!editor.iframe?.isConnected && withoutWhitespace(readSubjective()) === withoutWhitespace(input);
+			return (
+				!!editor.iframe?.isConnected &&
+				withoutWhitespace(readSubjective()) === withoutWhitespace(input) &&
+				(!shortAnswer || (!!savedSubjective?.isConnected && subjectiveComplete()))
+			);
 		}
 		const field = editableField ?? textArea;
 		if (!field) return false;
@@ -663,6 +836,7 @@ function inspectQuestion(
 		new Set(examFields.map((entry) => entry?.field.name)).size === examFields.length &&
 		blanks.every((blank) => examFields.some((entry) => entry?.field === blank));
 	const pendingEditors =
+		(validShortField && !shortAnswerReady) ||
 		(!!editorFields.length && editorFields.every(Boolean) && !richFillReady) ||
 		(examFill &&
 			examRows.some((row, index) => {
@@ -816,24 +990,30 @@ function inspectQuestion(
 	}
 	const stemImages = readImages(title, 'stem', renderStem);
 	const passageImages = readImages(passageTitle, 'passage', renderPassage);
-	function matchingGroup(selector: string, side: 'left' | 'right') {
+	function optionGroup(selector: string, side: 'left' | 'right' | 'sort') {
 		return list<HTMLElement>(selector)
 			.filter(visible)
 			.map((row) => {
 				const id = text(row.querySelector(':scope > i'))
 					.replace(/[.、．)）]+$/, '')
 					.trim();
-				const content = row.querySelector(':scope > div') ?? undefined;
+				const content = row.querySelector(side === 'sort' ? ':scope > span' : ':scope > div') ?? undefined;
 				const rendered = usesCustomFont(content);
 				return {
 					id,
 					text: rendered ? '' : text(content ?? null),
-					attachmentIds: readImages(content, `match-${side}:${id}`, rendered)
+					attachmentIds: readImages(content, side === 'sort' ? id : `match-${side}:${id}`, rendered)
 				};
 			});
 	}
-	const matchItems = kind === 'matching' ? matchingGroup('.firstUlList > li:not(.groupTitile)', 'left') : undefined;
-	const choices = kind === 'matching' ? matchingGroup('.secondUlList > li:not(.groupTitile)', 'right') : undefined;
+	const matchItems = kind === 'matching' ? optionGroup('.firstUlList > li:not(.groupTitile)', 'left') : undefined;
+	const sorting = kind === 'sorting';
+	const dropdown = sorting || kind === 'matching';
+	const choices = sorting
+		? optionGroup('.sortQuesOption > li > div', 'sort')
+		: kind === 'matching'
+		? optionGroup('.secondUlList > li:not(.groupTitile)', 'right')
+		: undefined;
 	const values: QuestionSnapshot['options'] =
 		choices ??
 		options.map((option, index) => {
@@ -848,17 +1028,19 @@ function inspectQuestion(
 			const rendered = truth === undefined && !!usesCustomFont(option);
 			return { id, text: rendered ? '' : label, attachmentIds: readImages(option, id, rendered), truth };
 		});
-	const matchRows =
-		kind === 'matching'
-			? list<HTMLSelectElement>('.thirdUlList .lineOption select.dept_select').map((select) => ({
+	// 排序按页面位置取值，连线按左侧编号取值。两者都可能由 Chosen 代理显示。
+	const matchRows = dropdown
+		? list<HTMLSelectElement>(sorting ? '.sortQuesSelect select' : '.thirdUlList .lineOption select.dept_select').map(
+				(select, index) => ({
 					select,
-					id: select.closest('.lineOption')?.getAttribute('index'),
+					id: sorting ? String(index + 1) : select.closest('.lineOption')?.getAttribute('index'),
 					values: Array.from(select.options)
-						.filter((option) => !option.matches(':disabled') && !!option.value)
+						.filter((option) => !option.matches(':disabled') && !!option.value && (!sorting || option.value !== '-'))
 						.map((option) => option.value),
 					chosen: select.parentElement?.querySelector('.chosen-container')
-			  }))
-			: [];
+				})
+		  )
+		: [];
 	const matchField = typeField?.previousElementSibling;
 	const matchAnswer =
 		chapterQuestionId &&
@@ -875,19 +1057,25 @@ function inspectQuestion(
 			  })
 			| null
 	)?.jQuery;
-	const matchedSelects = matchItems?.map(({ id }) => matchRows.find((row) => row.id === id));
-	const consistentMatching = !!(
+	const matchedSelects = sorting ? matchRows : matchItems?.map(({ id }) => matchRows.find((row) => row.id === id));
+	const consistentDropdowns = !!(
 		matchAnswer &&
-		matchItems?.length &&
-		matchItems.length <= 40 &&
-		matchItems.length === matchRows.length &&
-		new Set(matchItems.map(({ id }) => id)).size === matchItems.length &&
-		matchItems.every(({ id }) => /^\d+$/.test(id)) &&
+		(sorting
+			? choices?.length === matchRows.length &&
+			  matchAnswer.id === 'answer' + chapterQuestionId &&
+			  !!matchAnswer.form?.contains(root) &&
+			  matchAnswer.form.elements.namedItem(matchAnswer.name) === matchAnswer &&
+			  matchRows.every(({ select }) => select.form === matchAnswer.form && typeField?.parentElement?.contains(select))
+			: matchItems?.length &&
+			  matchItems.length <= 40 &&
+			  matchItems.length === matchRows.length &&
+			  new Set(matchItems.map(({ id }) => id)).size === matchItems.length &&
+			  matchItems.every(({ id }) => /^\d+$/.test(id))) &&
 		choices &&
 		choices.length >= 2 &&
 		choices.length <= 40 &&
 		new Set(choices.map(({ id }) => id)).size === choices.length &&
-		choices.every(({ id }) => /^[A-Z]{1,2}$/.test(id)) &&
+		choices.every(({ id }) => (sorting ? /^[A-Z]$/ : /^[A-Z]{1,2}$/).test(id)) &&
 		matchedSelects?.every(
 			(row) =>
 				row &&
@@ -901,7 +1089,7 @@ function inspectQuestion(
 		)
 	);
 	const rowAnswered = (row: (typeof matchRows)[number]) => row.values.includes(row.select.value);
-	function writeMatching(matches: string[]) {
+	function writeDropdowns(matches: string[]) {
 		if (!matchAnswer || !matchedSelects || matchedSelects.length !== matches.length) return false;
 		const rows = matchedSelects.flatMap((row, index) =>
 			row?.values.includes(matches[index]) ? [{ ...row, value: matches[index] }] : []
@@ -926,9 +1114,12 @@ function inspectQuestion(
 			)
 		)
 			return false;
-		const saved = JSON.stringify(
-			rows.map(({ id, value }) => ({ name: id, content: value })).sort((a, b) => Number(a.name) - Number(b.name))
-		);
+		// 与页面 setSortQuesAnswer 一致，排序答案直接拼接字母。
+		const saved = sorting
+			? matches.join('')
+			: JSON.stringify(
+					rows.map(({ id, value }) => ({ name: id, content: value })).sort((a, b) => Number(a.name) - Number(b.name))
+			  );
 		matchAnswer.value = saved;
 		return matchAnswer.isConnected && matchAnswer.value === saved;
 	}
@@ -944,19 +1135,21 @@ function inspectQuestion(
 		: examFill
 		? examFillReady
 		: blanks.length > 0 && blanks.length <= 40 && blanks.every((blank) => !blank.disabled && !blank.readOnly);
+	const missingPassage = reading && !passage && !passageImages.length;
 	const incompleteContent =
 		!visible(root) ||
 		(!stem && !stemImages.length) ||
 		stem.length > 12000 ||
-		(reading && ((!passage && !passageImages.length) || (passage?.length ?? 0) > 12000)) ||
+		(reading && (passage?.length ?? 0) > 12000) ||
 		(kind !== 'completion' &&
 			[...values, ...(matchItems ?? [])].some(
 				(option) => (!option.text && !option.attachmentIds.length) || option.text.length > 3000
 			));
 	const unsupportedControls =
+		(!!shortAnswer && !shortAnswerReady) ||
 		!readingControlsReady ||
-		(kind === 'matching'
-			? !consistentMatching
+		(dropdown
+			? !consistentDropdowns
 			: kind === 'subjective'
 			? !(editor || editableField || textArea)
 			: kind === 'completion'
@@ -987,8 +1180,8 @@ function inspectQuestion(
 		);
 	};
 	const preselected = () =>
-		kind === 'matching'
-			? matchRows.some(rowAnswered)
+		dropdown
+			? matchRows.some(rowAnswered) || (sorting && /[A-Z]/.test(matchAnswer?.value ?? ''))
 			: subjective
 			? hasSubjectiveAnswer()
 			: chapterFill
@@ -1008,8 +1201,11 @@ function inspectQuestion(
 			: selected().some(Boolean) || blanks.some((blank) => !!blank.value.trim()) || !!readingAnswer?.value.trim();
 	const answerComplete = () =>
 		!unsupportedReason &&
-		(kind === 'matching'
-			? matchRows.every(rowAnswered)
+		(dropdown
+			? matchRows.every(rowAnswered) &&
+			  (!sorting ||
+					(new Set(matchRows.map(({ select }) => select.value)).size === matchRows.length &&
+						matchAnswer?.value === matchRows.map(({ select }) => select.value).join('')))
 			: subjective
 			? subjectiveComplete()
 			: chapterFill
@@ -1029,13 +1225,18 @@ function inspectQuestion(
 		location: root.ownerDocument.location.href,
 		audio,
 		listening,
-		platformId: root.id || root.getAttribute('data-questionid') || readingAnswer?.id,
+		platformId:
+			root.id ||
+			root.getAttribute('data-questionid') ||
+			readingAnswer?.id ||
+			(shortAnswer ? savedSubjective?.id : undefined),
 		readingAnswerId: readingAnswer?.id,
 		kind,
 		stem,
 		passage,
 		values,
 		matchItems,
+		sortingField: sorting ? matchAnswer?.name : undefined,
 		matchingControls: matchAnswer && matchRows.map(({ id, values }) => [id, values]),
 		blanks: chapterFill ? expectedBlanks : examFill ? examFields.length : blanks.length,
 		blankIds: chapterFill
@@ -1059,10 +1260,11 @@ function inspectQuestion(
 	if (command) {
 		if (Date.now() > command.expiresAt) result = 'PAGE_STALE';
 		else if (guard()) result = 'PLATFORM_MANUAL_REQUIRED';
-		else if (unsupportedReason || command.signature !== signature) result = 'PAGE_STALE';
+		else if (unsupportedReason || (missingPassage && !command.linked) || command.signature !== signature)
+			result = 'PAGE_STALE';
 		else if (command.preserveAnswers && preselected()) result = answerComplete() ? 'preserved' : 'partial';
 		else if ('matches' in command.answer) {
-			result = writeMatching(command.answer.matches) ? 'applied' : 'APPLY_UNCONFIRMED';
+			result = writeDropdowns(command.answer.matches) ? 'applied' : 'APPLY_UNCONFIRMED';
 		} else if ('text' in command.answer) {
 			result = writeSubjective(command.answer.text) ? 'applied' : 'APPLY_UNCONFIRMED';
 		} else if ('blanks' in command.answer) {
@@ -1099,7 +1301,7 @@ function inspectQuestion(
 	const existingComplete = kind === 'multiple' && preselected() ? false : completeAnswer;
 	const answerState = completeAnswer
 		? JSON.stringify(
-				kind === 'matching'
+				dropdown
 					? [matchRows.map(({ select }) => [select.value, select.getAttribute('value')]), matchAnswer?.value]
 					: subjective
 					? [readSubjective(), savedSubjective?.value, (editor?.body ?? editableField)?.innerHTML]
@@ -1113,6 +1315,11 @@ function inspectQuestion(
 		  )
 		: undefined;
 	return {
+		reading,
+		groupIndex: readingGroup
+			? Array.from(document.querySelectorAll('.readComprehensionQues')).indexOf(readingGroup)
+			: -1,
+		missingPassage,
 		signature,
 		kind,
 		stem,
@@ -1159,11 +1366,14 @@ async function captureImage(
 }
 
 export class ChaoxingPage {
+	private readonly chapterReading = new ChapterReading();
 	private epoch = 0;
 	private pageRevision = '';
 	private receipt?: SubmissionReceipt;
+	private completedJobs = new Map<string, string>();
+	private completedScope?: string;
 	private course?: CoursePosition;
-	private navigation?: { prompted: boolean; document: ElementHandle<Element> };
+	private navigation?: { prompted: boolean; document: ElementHandle<Element>; nextTab?: string };
 	private emptyPage = false;
 
 	private readonly questions = new Map<string, CapturedQuestion>();
@@ -1178,6 +1388,7 @@ export class ChaoxingPage {
 			this.receipt?.frame === frame || [...this.questions.values()].some((question) => question.frame === frame);
 		// 只有主文档导航或题目所在 frame 变化才使当前捕获/回执失效；广告等无关 iframe 活动不应打断答题。
 		page.on('framenavigated', (frame) => {
+			if (frame === page.mainFrame()) this.chapterReading.reset();
 			if (frame === page.mainFrame() || affectsQuestions(frame)) this.epoch++;
 		});
 		page.on('framedetached', (frame) => {
@@ -1231,24 +1442,22 @@ export class ChaoxingPage {
 	async tab(): Promise<AnswerTab> {
 		const epoch = this.epoch;
 		const frames = await this.answerFrames();
-		const counts = await this.questionCounts(frames);
-		const tab = await this.describeTab(frames, counts.some(Boolean));
+		const activeCounts = await this.questionCounts(frames);
+		const tab = await this.describeTab(frames, activeCounts.some(Boolean));
 		if (frames.length) {
 			// 标签查询不截取题图，也不改变 Worker 当前捕获的题目和回执。
 			[tab.taskId, tab.multiplePendingAssessments] = await Promise.all([
-				this.tabTaskId(frames, counts, epoch).catch(() => undefined),
+				this.tabTaskId(frames, activeCounts, epoch).catch(() => undefined),
 				this.multiplePendingAssessments(frames).catch(() => undefined)
 			]);
 		}
 		return tab;
 	}
 
-	private async tabTaskId(frames: Frame[], counts: number[], epoch: number) {
+	private async tabTaskId(frames: Frame[], activeCounts: number[], epoch: number) {
 		const course = await this.coursePosition();
+		if (!(await this.courseReady(frames, course))) return;
 		const scope = assessmentScope(this.page.url(), course);
-		const activeCounts = await Promise.all(
-			frames.map(async (frame, index) => (counts[index] && !(await isCompletedTest(frame)) ? counts[index] : 0))
-		);
 		if (!activeCounts.some(Boolean) && !(await this.canAdvanceWithoutQuestions(frames, course))) return;
 		if (activeCounts.reduce((total, count) => total + count, 0) > maxQuestions) return;
 		const keys = await Promise.all(
@@ -1266,12 +1475,15 @@ export class ChaoxingPage {
 
 	private questionCounts(frames: Frame[]) {
 		return Promise.all(
-			frames.map((frame) =>
-				frame
+			frames.map(async (frame) => {
+				const count = await frame
 					.locator(questionRoots)
 					.count()
-					.catch(() => 0)
-			)
+					.catch(() => 0);
+				if (!count) return 0;
+				const state = await testState(frame).catch(() => undefined);
+				return state && !state.completed && (!state.count || state.pending) ? count : 0;
+			})
 		);
 	}
 
@@ -1305,16 +1517,16 @@ export class ChaoxingPage {
 		await Promise.all(stale.map(({ root }) => root.dispose().catch(() => {})));
 	}
 
-	async extract(): Promise<WorkerDetection> {
+	async extract(separateAssessments = false): Promise<WorkerDetection> {
 		const capture = new QuestionCapture(this.executablePath);
 		try {
-			return await this.extractPage(capture);
+			return await this.extractPage(capture, separateAssessments);
 		} finally {
 			await capture.close();
 		}
 	}
 
-	private async extractPage(capture: QuestionCapture): Promise<WorkerDetection> {
+	private async extractPage(capture: QuestionCapture, separateAssessments: boolean): Promise<WorkerDetection> {
 		this.pageRevision = '';
 		this.course = undefined;
 		await this.navigation?.document.dispose().catch(() => {});
@@ -1337,7 +1549,11 @@ export class ChaoxingPage {
 				signature = shape;
 				stableSince = Date.now();
 			}
-			if (counts.some(Boolean) && Date.now() - stableSince >= 300) break;
+			if (Date.now() - stableSince >= 300) {
+				if (counts.some(Boolean)) {
+					if (!separateAssessments || !(await this.loadingAssessment(scope, counts))) break;
+				} else if (await this.canAdvanceWithoutQuestions(scope, await this.coursePosition()).catch(() => false)) break;
+			}
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
 		const epoch = this.epoch;
@@ -1351,18 +1567,40 @@ export class ChaoxingPage {
 			taskId: hash(scope),
 			taskScope: hash(scope),
 			courseId: course && hash(course.id),
+			location: course?.location,
 			questions: [],
 			blockedReason
 		};
 		const attachments: WorkerDetection['attachments'] = {};
 		let pageBytes = 0;
 		if (blockedReason) return { page, attachments };
-		const pendingReceipts: Pick<SubmissionReceipt, 'frame' | 'signatures' | 'answerStates' | 'assessment'>[] = [];
+		if (!(await this.courseReady(frames, course))) {
+			page.blockedReason = 'PAGE_NOT_READY';
+			return { page, attachments };
+		}
+		const readingCard = course?.reading && (await this.courseFrame(frames, course));
+		if (!readingCard) this.chapterReading.reset();
+		const chapter =
+			course?.reading && readingCard ? await this.chapterReading.begin(course.reading, readingCard, frames) : undefined;
+		const multiple = await this.multiplePendingAssessments(frames);
+		if (separateAssessments && (await this.loadingAssessment(frames, await this.questionCounts(frames)))) {
+			page.blockedReason = 'PAGE_NOT_READY';
+			return { page, attachments };
+		}
+		const sequence =
+			separateAssessments && multiple && course ? await this.assessmentSequence(frames, course) : undefined;
+		page.pendingAssessments = sequence?.length;
+		const pendingReceipts: Pick<
+			SubmissionReceipt,
+			'frame' | 'signatures' | 'answerStates' | 'assessment' | 'sharedPassages'
+		>[] = [];
 		const assessmentKeys: string[] = [];
 		let waitForEditorsUntil = 0;
 		let waitForAudioUntil = 0;
 		for (const frame of frames) {
-			if (await isCompletedTest(frame)) {
+			const status = await testState(frame);
+			if (status.count && !status.completed && !status.pending) throw new AnswerWorkerError('PAGE_NOT_READY');
+			if (status.completed) {
 				continue;
 			}
 			const roots = frame.locator(questionRoots);
@@ -1371,8 +1609,19 @@ export class ChaoxingPage {
 			const answerStates: (string | undefined)[] = [];
 			if (!count) continue;
 			const assessment = await frameAssessment(frame);
-			if ((await frame.locator(pendingTest).count()) === 1)
-				pendingReceipts.push({ frame, signatures, answerStates, assessment });
+			if (sequence) {
+				const member = sequence.find((entry) => entry.frame === frame);
+				if (!member || !assessment.identity || assessment.identity !== member.assessment.identity)
+					throw new AnswerWorkerError('PAGE_STALE');
+				// 标签的任务标识仍涵盖本卡全部待交测验；只捕获当前测验的题目、音频及回填句柄。
+				if (member !== sequence[0]) {
+					assessmentKeys.push(assessmentFrameKey(assessment, []));
+					continue;
+				}
+			}
+			const sharedPassages = new Map<number, string | ReadingLink>();
+			const readingItems: { reading: boolean; groupIndex: number }[] = [];
+			if (status.pending === 1) pendingReceipts.push({ frame, signatures, answerStates, assessment, sharedPassages });
 			if (count + page.questions.length > maxQuestions) throw new AnswerWorkerError('QUESTION_UNSUPPORTED');
 			for (let index = 0; index < count; index++) {
 				const root = await roots.nth(index).elementHandle({ timeout: 2000 });
@@ -1400,7 +1649,9 @@ export class ChaoxingPage {
 					answerStates.push(data.answerState);
 					const questionId = randomUUID();
 					const bytes: QuestionAttachment[] = [];
+					readingItems.push({ reading: data.reading, groupIndex: data.groupIndex });
 					let unsupportedReason: AnswerErrorCode | undefined = data.unsupportedReason;
+					if (data.missingPassage && !chapter && !unsupportedReason) unsupportedReason = 'QUESTION_CONTENT_UNAVAILABLE';
 					if (data.listening && !audio) unsupportedReason = 'QUESTION_AUDIO_UNAVAILABLE';
 					if (!unsupportedReason && data.images.length > 12) unsupportedReason = 'QUESTION_IMAGE_UNAVAILABLE';
 					let questionBytes = 0;
@@ -1442,19 +1693,63 @@ export class ChaoxingPage {
 					if (!retained) await root.dispose();
 				}
 			}
+			// 关联只补充题面，不合并测验、表单、回执或提交身份。
+			const questions = page.questions.slice(-count);
+			const candidates = questions.some((q) => !q.passage && !q.listening && !q.unsupportedReason)
+				? await this.readingSources(frame, frames, course)
+				: [];
+			for (const [index, snapshot] of questions.entries()) {
+				const captured = this.questions.get(snapshot.questionId);
+				const local = candidates[index];
+				const share =
+					!!local && sharesReading(snapshot, local) && !/(?:详见|参见|reading skill\s*[- ]\s*\d+)/i.test(snapshot.stem);
+				const { reading, groupIndex } = readingItems[index];
+				const groupKey = groupIndex >= 0 ? JSON.stringify([frames.indexOf(frame), groupIndex]) : undefined;
+				const match =
+					chapter && readingCard && withinFrame(frame, readingCard)
+						? await chapter.match(snapshot, reading, share, groupKey)
+						: undefined;
+				if (!captured) continue;
+				const passage = share ? local : match?.passage;
+				const binding = share ? local : match?.link;
+				if (!passage || !binding) {
+					if (
+						match === null ||
+						(reading && !snapshot.passage && !snapshot.attachments.some((a) => a.scope === 'passage')) ||
+						(!chapter && reading && /详见\s*Reading Skill\s*[- ]\s*\d+/i.test(snapshot.passage ?? ''))
+					) {
+						snapshot.unsupportedReason = 'QUESTION_CONTENT_UNAVAILABLE';
+						this.questions.delete(snapshot.questionId);
+						await captured.root.dispose();
+					}
+					continue;
+				}
+				snapshot.passage = passage;
+				captured.sharedPassage = binding;
+				snapshot.fingerprint = hash(JSON.stringify([snapshot.fingerprint, binding]));
+				sharedPassages.set(index, binding);
+			}
 			assessmentKeys.push(assessmentFrameKey(assessment, signatures));
 		}
 		if (epoch !== this.epoch) throw new AnswerWorkerError('PAGE_STALE');
 		page.taskId = hash(JSON.stringify([scope, assessmentKeys.sort()]));
 		page.hasQuestions = page.questions.length > 0;
 		page.multiplePendingAssessments = await this.multiplePendingAssessments(frames);
-		if (!page.multiplePendingAssessments && pendingReceipts.length === 1) {
+		if (
+			sequence &&
+			(pendingReceipts.length !== 1 ||
+				assessmentKeys.length !== sequence.length ||
+				pendingReceipts[0].frame !== sequence[0].frame ||
+				!page.multiplePendingAssessments)
+		)
+			throw new AnswerWorkerError('PAGE_STALE');
+		if ((!page.multiplePendingAssessments || sequence) && pendingReceipts.length === 1) {
 			const pending = pendingReceipts[0];
 			const { frame } = pending;
-			const marker = await frame.locator(pendingTest).first().elementHandle({ timeout: 1000 });
+			const marker = await frame.locator(testStatus).first().elementHandle({ timeout: 1000 });
 			if (marker && epoch === this.epoch) {
 				const card = course && (await this.courseFrame(frames, course));
-				const work = card && (await this.declaredWork(card));
+				const work = card && (await this.cardInventory(card))?.work;
 				const { assessment, signatures } = pending;
 				const frameUrl = new URL(frame.url());
 				const topUrl = new URL(this.page.url());
@@ -1492,6 +1787,7 @@ export class ChaoxingPage {
 					...new Set([assessment.formIds, strongFormIds.length ? JSON.stringify(strongFormIds) : '', ''])
 				].map((fields) => hash(JSON.stringify([legacyScope, legacyFrame, fields])));
 				page.receiptToken = randomUUID();
+				page.assessmentKey = attemptKey;
 				page.previousSubmission = await this.submissionHistory.status(attemptKey);
 				if (page.previousSubmission === 'confirmed' && !assessment.identity) page.previousSubmission = 'pending';
 				if (
@@ -1502,6 +1798,8 @@ export class ChaoxingPage {
 				}
 				this.receipt = {
 					...pending,
+					separateAssessments,
+					sequence,
 					attemptKey,
 					legacyAttemptKeys,
 					confirmed: page.previousSubmission === 'confirmed',
@@ -1522,8 +1820,14 @@ export class ChaoxingPage {
 		this.course = course;
 		this.emptyPage = !page.hasQuestions && (await this.canAdvanceWithoutQuestions(frames, course));
 		if (!page.hasQuestions && !this.emptyPage) page.blockedReason = 'PAGE_NOT_READY';
-		if (assessmentScope(this.page.url(), await this.coursePosition()) !== scope || epoch !== this.epoch)
+		const verifiedCourse = await this.coursePosition();
+		if (
+			assessmentScope(this.page.url(), verifiedCourse) !== scope ||
+			epoch !== this.epoch ||
+			JSON.stringify(course?.reading) !== JSON.stringify(verifiedCourse?.reading)
+		)
 			throw new AnswerWorkerError('PAGE_STALE');
+		chapter?.commit();
 		this.pageRevision = page.pageRevision;
 		this.capturedEpoch = epoch;
 		return { page, attachments };
@@ -1556,7 +1860,16 @@ export class ChaoxingPage {
 			)
 				continue;
 			const sameAssessment = !!assessment.identity && assessment.identity === receipt.assessment.identity;
-			const sameJob = !!jobIds && !!completedCard && !!(await this.assessmentJobId(frame, completedCard, jobIds));
+			if (jobIds && (assessment.jobId === null || (assessment.jobId && !jobIds.has(assessment.jobId)))) continue;
+			const sameJob =
+				!!jobIds &&
+				!!completedCard &&
+				!!(await this.assessmentJobId(
+					frame,
+					completedCard,
+					jobIds,
+					receipt.confirmed && sameAssessment ? receipt.jobId : undefined
+				));
 			if (jobIds && !sameJob) continue;
 			// 卡片刷新参数可变，只有测验自身的稳定地址或卡片清单中的任务编号可以跨这层变化。
 			const sameQuizAddress =
@@ -1621,11 +1934,9 @@ export class ChaoxingPage {
 			throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 		}
 		if (receipt.confirmedFromHistoryOrResponse) return 'confirmed' as const;
-		const completed = await receipt.marker.evaluate((el) =>
-			el.isConnected && el.getClientRects().length > 0 ? el.classList.contains('testTit_status_complete') : null
-		);
+		const { count, completed } = await receipt.marker.evaluate(readTestStatus, submitControl);
 		if (
-			completed === null ||
+			count !== 1 ||
 			assessmentScope(this.page.url(), await this.coursePosition()) !== receipt.scope ||
 			!this.sameReceiptDocument(receipt)
 		) {
@@ -1639,26 +1950,93 @@ export class ChaoxingPage {
 	private async hasPendingTest(frames: Frame[]) {
 		for (const frame of frames) {
 			if (await isCompletedTest(frame)) continue;
-			if (await frame.locator(`${pendingTest}, ${submitButton}, ${questionRoots}`).count()) return true;
+			if (await frame.locator(`${testStatus}, ${submitButton}, ${questionRoots}`).count()) return true;
 		}
 		return false;
 	}
 
 	private async multiplePendingAssessments(frames: Frame[]) {
-		const counts = await Promise.all(frames.map((frame) => frame.locator(pendingTest).count()));
-		return counts.reduce((total, count) => total + count, 0) > 1;
+		const states = await Promise.all(frames.map(testState));
+		return states.reduce((total, state) => total + (state.completed ? 0 : state.count), 0) > 1;
 	}
 
-	private async declaredWork(card: Frame) {
+	private async loadingAssessment(frames: Frame[], counts: number[]) {
+		const loading = await Promise.all(
+			frames.map(async (frame, index) => {
+				const state = await testState(frame);
+				return !state.completed && !!state.count && (!state.pending || !counts[index]);
+			})
+		);
+		return loading.some(Boolean);
+	}
+
+	// 同一卡片上的多份作业各有独立的 iframe。按页面顺序处理，不能假设附件清单和加载顺序相同。
+	private async assessmentSequence(frames: Frame[], course: CoursePosition): Promise<PendingAssessment[] | undefined> {
+		const card = await this.courseFrame(frames, course);
+		if (!card) return;
+		const work = (await this.cardInventory(card))?.work;
+		const sequence: PendingAssessment[] = [];
+		for (const frame of frames) {
+			const { completed, pending, count } = await testState(frame);
+			if (completed) continue;
+			const roots = await frame.locator(questionRoots).count();
+			const buttons = await frame.locator(submitButton).count();
+			if (!count && !roots && !buttons) continue;
+			if (frame === card || !withinFrame(frame, card) || pending !== 1 || !roots || buttons !== 1 || count !== 1)
+				return;
+			const assessment = await frameAssessment(frame);
+			if (!assessment.identity || !assessment.formAction || !submissionTarget(frame, assessment.formAction)) return;
+			const jobId = work?.size ? await this.assessmentJobId(frame, card, work) : undefined;
+			if (work?.size && !jobId) return;
+			// 提交地址、测验地址和隐藏表单字段中的任务编号必须一致，并与卡片的任务框对应。
+			if (assessment.jobId === null || (jobId && assessment.jobId && assessment.jobId !== jobId)) return;
+			if (
+				sequence.some(
+					(entry) =>
+						entry.assessment.identity === assessment.identity ||
+						(jobId && entry.jobId === jobId) ||
+						withinFrame(frame, entry.frame) ||
+						withinFrame(entry.frame, frame)
+				)
+			)
+				return;
+			const order: number[] = [];
+			for (let current: Frame | null = frame; current && current !== card; current = current.parentFrame()) {
+				const element = await current.frameElement();
+				const index = await element
+					.evaluate((el: Element) => Array.from(el.ownerDocument.querySelectorAll('iframe, frame')).indexOf(el))
+					.finally(() => element.dispose().catch(() => {}));
+				if (index < 0) return;
+				order.unshift(index);
+			}
+			sequence.push({ frame, assessment, jobId, order });
+		}
+		if (sequence.length < 2) return;
+		return sequence.sort((left, right) => {
+			for (let index = 0; index < Math.min(left.order.length, right.order.length); index++) {
+				if (left.order[index] !== right.order[index]) return left.order[index] - right.order[index];
+			}
+			return left.order.length - right.order.length;
+		});
+	}
+
+	private async cardInventory(card: Frame) {
 		// 章节卡片的附件清单先于部分任务 iframe 出现。字段来自 OCS 脚本的 searchJob。
 		const attachments = await card
 			.evaluate(() => {
 				if (document.readyState !== 'complete') return;
-				type Attachment = { jobid?: unknown; property?: { _jobid?: unknown; module?: unknown } };
-				const { attachments } = window as Window & { attachments?: Attachment[] };
+				type Attachment = { jobid?: unknown; property?: { _jobid?: unknown; jobid?: unknown; module?: unknown } };
+				const view = window as Window & { attachments?: Attachment[]; mArg?: { attachments?: Attachment[] } };
+				// 站点可能在重建预览时暂时清空一份清单。两份内容不同时也不能遗漏待挂载的测验。
+				const original = view.mArg?.attachments;
+				const current = view.attachments;
+				const attachments =
+					Array.isArray(current) && Array.isArray(original) && current !== original
+						? current.concat(original)
+						: current ?? original;
 				if (!Array.isArray(attachments)) return;
 				return Array.from(attachments, (entry) => {
-					const id = entry?.jobid || entry?.property?._jobid;
+					const id = entry?.jobid || entry?.property?._jobid || entry?.property?.jobid;
 					const module = entry?.property?.module;
 					return {
 						id: typeof id === 'string' || typeof id === 'number' ? String(id).trim() : '',
@@ -1669,29 +2047,43 @@ export class ChaoxingPage {
 			.catch(() => undefined);
 		if (!attachments) return;
 		const work = new Set<string>();
+		const materials = new Set<string>();
+		const images = new Set<string>();
+		const discussions = new Set<string>();
 		for (const { id, module } of attachments) {
 			if (module === 'work' && id) work.add(id);
+			else if (module === 'insertbbs' && id) discussions.add(id);
+			// 图文卡把正文图片也列为附件。图片不承载 iframe，不能用它的编号放行其他模块。
+			else if (module === 'insertimage' && id) images.add(id);
 			else if (!nonAssessmentModules.has(module)) return;
+			else if (id) materials.add(id);
 		}
-		return work;
+		return { work, materials, images, discussions };
 	}
 
-	private async assessmentJobId(frame: Frame, card: Frame, work: Set<string>) {
+	private async assessmentJobId(frame: Frame, card: Frame, work: Set<string>, confirmedJob?: string) {
 		if (!withinFrame(frame, card)) return;
 		for (let current: Frame | null = frame; current; current = current.parentFrame()) {
 			const element = await current.frameElement().catch(() => undefined);
 			try {
-				const data = await element?.getAttribute('data').catch(() => null);
-				const value: unknown = data ? JSON.parse(data) : null;
-				const id = isRecord(value) ? String(value.jobid || value._jobid || '').trim() : '';
-				if (work.has(id)) return id;
+				// 评分页重建任务框时可能只保留 jobid。两个来源不一致时不能用其中一个抵销清单。
+				const ids = await element?.evaluate((el: Element) => {
+					const data = el.getAttribute('data');
+					const value = data ? JSON.parse(data) : null;
+					return [el.getAttribute('jobid'), value?.jobid, value?._jobid]
+						.map((id) => String(id ?? '').trim())
+						.filter(Boolean);
+				});
+				if (ids?.length) return new Set(ids).size === 1 && work.has(ids[0]) ? ids[0] : undefined;
 			} catch {
 				// 中间包装框可能没有可识别的任务数据，继续核对外层任务框。
 			} finally {
 				await element?.dispose().catch(() => {});
 			}
-			if (current === card) return;
+			if (current === card) break;
 		}
+		// 只读结果页有时连任务框属性也被移除。仅允许同卡、同来源、同测验的已确认回执补足编号。
+		if (confirmedJob && work.has(confirmedJob)) return confirmedJob;
 	}
 
 	private async courseFrame(frames: Frame[], course: CoursePosition) {
@@ -1705,26 +2097,141 @@ export class ChaoxingPage {
 		if (card?.url() === course.cardUrl && frames.includes(card)) return card;
 	}
 
+	private async readingSources(frame: Frame, frames: Frame[], course?: CoursePosition) {
+		const card = course && (await this.courseFrame(frames, course));
+		return readingCandidates(frame, card, frames, questionRoots, testStatus);
+	}
+
+	private async courseReady(frames: Frame[], course?: CoursePosition) {
+		// 标签先变色、iframe 后导航期间，不能把旧文档作为新的独立测验。
+		if (course) return !!(await this.courseFrame(frames, course));
+		return (
+			!/\/mycourse\/studentstudy\/?$/i.test(new URL(this.page.url()).pathname) ||
+			!(await this.page.locator(courseCard).count())
+		);
+	}
+
 	private async canAdvanceWithoutQuestions(frames: Frame[], course?: CoursePosition) {
 		if (await this.hasPendingTest(frames)) return false;
 		if (!course) return (await Promise.all(frames.map(isCompletedTest))).some(Boolean);
 		const card = await this.courseFrame(frames, course);
 		if (!card) return false;
-		const work = await this.declaredWork(card);
-		if (!work) return false;
+		const inventory = await this.cardInventory(card);
+		if (!inventory) return false;
+		const { work } = inventory;
+		// 章节资料页常同时挂载文档预览、播放器和它们自己的子框架。
+		// 先核对清单和可见待答标记，再按卡片声明的模块识别这些子树。
+		const materials: Frame[] = [];
+		const discussions = new Set<Frame>();
+		for (const child of card.childFrames()) {
+			const element = await child.frameElement().catch(() => undefined);
+			if (!element) return false;
+			try {
+				// uParse 会把带 module 的占位框替换为只有 jobid 和播放器地址的 iframe。
+				// 必须同时匹配资料清单和模块地址，不能仅凭“任务点已完成”或播放器样式跳过。
+				const { module, jobId, src } = await element.evaluate((el: HTMLIFrameElement) => ({
+					module: el.getAttribute('module'),
+					jobId: el.getAttribute('jobid')?.trim(),
+					src: el.src
+				}));
+				const sourcePath = src && isChaoxingPage(src) ? new URL(src).pathname : '';
+				// 章节讨论与测验均有 frame_content，不能凭框架名区分。核对清单、模块地址及任务编号。
+				if (module === 'insertbbs' || discussionModulePath.test(sourcePath)) {
+					if ((module && module !== 'insertbbs') || !discussionModulePath.test(sourcePath)) return false;
+					const id = await this.assessmentJobId(child, card, inventory.discussions);
+					if (!id || work.has(id)) return false;
+					discussions.add(child);
+					continue;
+				}
+				if (
+					!work.size &&
+					(module === 'work' || workModulePath.test(sourcePath) || chaoxingExercisePath.test(sourcePath))
+				)
+					return false;
+				if (
+					module
+						? nonAssessmentModules.has(module)
+						: jobId && inventory.materials.has(jobId) && !work.has(jobId) && materialModulePath.test(sourcePath)
+				)
+					materials.push(child);
+			} finally {
+				await element.dispose().catch(() => {});
+			}
+		}
 		const contentFrames = [card];
 		for (const frame of contentFrames) contentFrames.push(...frame.childFrames());
 		const visible = await this.visibleFrames(contentFrames);
 		const containers = new Set(visible.map((frame) => frame.parentFrame()));
+		const completedTests = new Set<Frame>();
 		for (const frame of visible) {
-			if (!frames.includes(frame)) return false;
-			if (await isCompletedTest(frame)) {
-				const id = work.size ? await this.assessmentJobId(frame, card, work) : undefined;
-				if (id) work.delete(id);
+			// 只放行已识别的讨论外框和直接嵌入的章节讨论页，其他子框架仍需逐一检查。
+			const parent = frame.parentFrame();
+			if (discussions.has(frame) || (parent && discussions.has(parent))) {
+				const expected = discussions.has(frame) ? discussionModulePath : chapterDiscussionPath;
+				if (!frames.includes(frame) || !expected.test(new URL(frame.url()).pathname)) return false;
 				continue;
 			}
-			if (chaoxingExercisePath.test(new URL(frame.url()).pathname)) return false;
-			if (!containers.has(frame) && !(await frame.locator(nonAssessmentContent).count())) return false;
+			if (materials.some((parent) => withinFrame(frame, parent))) {
+				const path = new URL(frame.url()).pathname;
+				if (chaoxingExercisePath.test(path) || workModulePath.test(path)) return false;
+				continue;
+			}
+			if (!frames.includes(frame)) return false;
+			if (await isCompletedTest(frame)) {
+				let confirmedJob: string | undefined;
+				if (work.size && this.completedScope === assessmentScope(this.page.url(), course)) {
+					const assessment = await frameAssessment(frame);
+					if (assessment.identity) {
+						confirmedJob = this.completedJobs.get(JSON.stringify([new URL(frame.url()).origin, assessment.identity]));
+						if (assessment.jobId === null || (confirmedJob && assessment.jobId && confirmedJob !== assessment.jobId))
+							return false;
+					}
+				}
+				const id = work.size ? await this.assessmentJobId(frame, card, work, confirmedJob) : undefined;
+				if (confirmedJob && id !== confirmedJob) return false;
+				if (id) work.delete(id);
+				completedTests.add(frame);
+				continue;
+			}
+			const path = new URL(frame.url()).pathname;
+			if (chaoxingExercisePath.test(path)) return false;
+			if (!containers.has(frame) && !(await frame.locator(nonAssessmentContent).count())) {
+				// 已批阅听力题仍嵌有回放框，播放器生成的 audio 没有 id。仅识别已完成测验
+				// 的直接子框，不抵扣任务清单，也不跳过其他框架的检查。
+				if (
+					parent &&
+					completedTests.has(parent) &&
+					questionAudioPath.test(path) &&
+					(await frame.locator('audio').count())
+				)
+					continue;
+				// 图文卡可能只有一张图片。无文字时须核对已加载的正文图片与清单，不能放行空壳。
+				if (
+					frame !== card ||
+					!(await card.locator('#pageDiv.ans-cc:visible').evaluateAll(
+						(nodes, images) => {
+							if (
+								nodes.length !== 1 ||
+								document.querySelector('iframe[module="work"], .ans-work-module, [aria-busy="true"]')
+							)
+								return false;
+							const content = nodes[0] as HTMLElement;
+							const text = content.innerText.trim();
+							if (text) return !/^(?:正在)?加载|^loading\b/i.test(text);
+							return Array.from(content.querySelectorAll<HTMLImageElement>('img[_jobid]')).some(
+								(img) =>
+									images.includes(img.getAttribute('_jobid') ?? '') &&
+									img.complete &&
+									img.naturalWidth > 0 &&
+									img.getClientRects().length > 0 &&
+									getComputedStyle(img).visibility === 'visible'
+							);
+						},
+						[...inventory.images]
+					))
+				)
+					return false;
+			}
 		}
 		return visible.includes(card) && work.size === 0;
 	}
@@ -1737,35 +2244,125 @@ export class ChaoxingPage {
 			const iframe = document.querySelector<HTMLIFrameElement>(cardSelector);
 			const course = value('#curCourseId');
 			const group = value('#curClazzId');
-			const chapter = value('#curChapterId');
-			const task = document.querySelector('#prev_tab .prev_ul li.active')?.getAttribute('cardid');
+			const chapter = value('#mainid #chapterIdid') || value('#curChapterId');
+			const tabs = Array.from(document.querySelectorAll('#prev_tab .prev_ul li'));
+			const active = tabs.filter((el) => el.classList.contains('active'));
+			const task = active[0]?.getAttribute('cardid');
+			const count = Number(value('#cardcount'));
+			if (count > 1 && count !== tabs.length) return;
+			if (
+				tabs.length > 1 &&
+				(active.length !== 1 ||
+					!task ||
+					tabs.some((tab) => !tab.getAttribute('cardid')) ||
+					new Set(tabs.map((tab) => tab.getAttribute('cardid'))).size !== tabs.length)
+			)
+				return;
 			if (!course || !group || !chapter || !iframe?.getAttribute('src')) return;
+			const index = tabs.indexOf(active[0]);
+			const address = new URL(iframe.src);
+			if (/\/knowledge\/cards\/?$/i.test(address.pathname)) {
+				const number = address.searchParams.get('num');
+				const knowledge = address.searchParams.get('knowledgeid');
+				if ((number !== null && index >= 0 && Number(number) !== index) || (knowledge && knowledge !== chapter)) return;
+			}
+			// 目录高亮可能晚于章节切换，优先取与当前章节编号相符的节点。
+			const activeChapter = document.querySelector('.posCatalog_active');
+			const item = document.getElementById('cur' + chapter) || (!activeChapter?.id ? activeChapter : null);
+			const name = item?.querySelector('.posCatalog_name, [onclick^="getTeacherAjax"]') ?? item;
+			const clean = (text?: string | null) => text?.replace(/\s+/g, ' ').trim().slice(0, 160);
+			const directory = clean(name?.getAttribute('title')) || clean(name?.textContent) || '章节 ' + chapter;
+			const number = address.searchParams.get('num');
+			const pageNumber = index >= 0 ? index + 1 : number && /^\d{1,5}$/.test(number) ? Number(number) + 1 : 1;
+			const tabTitle = clean(active[0]?.getAttribute('title')) || clean(active[0]?.textContent);
 			return {
 				id: JSON.stringify([location.origin, course, group]),
+				reading:
+					tabs.length > 1 &&
+					/\/knowledge\/cards\/?$/i.test(address.pathname) &&
+					address.searchParams.get('knowledgeid') === chapter &&
+					number === String(index)
+						? {
+								scope: [location.origin, value('#curUserId') || '', course, group, chapter],
+								cards: tabs.map((el) => el.getAttribute('cardid')!),
+								index,
+								labels: tabs.map((el) => clean(el.getAttribute('title')) || clean(el.textContent) || '')
+						  }
+						: undefined,
+				location: { directory, page: '第 ' + pageNumber + ' 页' + (tabTitle ? ' · ' + tabTitle : '') },
 				chapter,
 				task,
+				nextTab: index >= 0 ? tabs[index + 1]?.getAttribute('cardid') : undefined,
 				cardUrl: iframe.src
 			};
 		}, courseCard);
 		if (!course) return;
 		return {
 			id: course.id,
+			reading: course.reading && {
+				...course.reading,
+				scope: course.reading.scope.map((v, i) => (i === 1 ? JSON.stringify([this.pageId, v]) : v))
+			},
+			location: course.location,
+			chapter: course.chapter,
+			nextTab: course.nextTab || undefined,
 			position: JSON.stringify([course.chapter, course.task ?? assessmentAddress(course.cardUrl).key]),
 			cardUrl: course.cardUrl
 		};
 	}
 
-	private async validateSubmission(receipt: SubmissionReceipt, frames: Frame[]) {
+	private async validateSubmission(receipt: SubmissionReceipt, frames: Frame[], phase: 'prepare' | 'confirm') {
 		const { frame } = receipt;
 		const blocked = await this.getBlockedReason(frames);
 		if (blocked) throw new AnswerWorkerError(blocked);
 		if (!frames.includes(frame) || !this.sameReceiptDocument(receipt)) throw new AnswerWorkerError('PAGE_STALE');
+		if ((await testState(frame)).pending !== 1) throw new AnswerWorkerError('SUBMIT_NOT_READY');
 		const roots = frame.locator(questionRoots);
 		const count = await roots.count();
 		if (count !== receipt.signatures.length) throw new AnswerWorkerError('PAGE_STALE');
-		const otherFrames = frames.filter((item) => item !== frame);
-		if (await this.multiplePendingAssessments(frames)) throw new AnswerWorkerError('SUBMIT_MULTIPLE_ASSESSMENTS');
-		if (await this.hasPendingTest(otherFrames)) throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		if (receipt.sequence || (await this.multiplePendingAssessments(frames))) {
+			const course = await this.coursePosition();
+			const current = receipt.separateAssessments && course ? await this.assessmentSequence(frames, course) : undefined;
+			if (!current) throw new AnswerWorkerError('SUBMIT_MULTIPLE_ASSESSMENTS');
+			const selected = current[0];
+			if (
+				selected.frame !== frame ||
+				selected.assessment.identity !== receipt.assessment.identity ||
+				selected.jobId !== receipt.jobId ||
+				selected.assessment.formIds !== receipt.assessment.formIds
+			)
+				throw new AnswerWorkerError('PAGE_STALE');
+			// 作答期间可能继续加载同卡的独立测验。已有表单不能被替换或重排，打开弹窗后也不能新增。
+			const previous = receipt.sequence;
+			if (!previous && phase === 'confirm') throw new AnswerWorkerError('PAGE_STALE');
+			const known =
+				previous && phase === 'prepare' && current.length > previous.length
+					? current.filter((entry) => previous.some((item) => item.frame === entry.frame))
+					: current;
+			if (
+				previous &&
+				(previous.length !== known.length ||
+					previous.some(
+						(item, index) =>
+							item.frame !== known[index].frame ||
+							item.jobId !== known[index].jobId ||
+							item.assessment.identity !== known[index].assessment.identity ||
+							item.assessment.formIds !== known[index].assessment.formIds ||
+							item.assessment.formAction !== known[index].assessment.formAction
+					))
+			)
+				throw new AnswerWorkerError('PAGE_STALE');
+			receipt.sequence = current;
+		} else if (await this.hasPendingTest(frames.filter((item) => item !== frame))) {
+			throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		}
+		if (receipt.sharedPassages?.size) {
+			const current = await this.readingSources(frame, frames, this.course);
+			const position = (await this.coursePosition())?.reading;
+			for (const [index, passage] of receipt.sharedPassages)
+				if (typeof passage === 'string' ? current[index] !== passage : !this.chapterReading.valid(position, passage))
+					throw new AnswerWorkerError('PAGE_STALE');
+		}
 		for (let index = 0; index < count; index++) {
 			const question = await roots.nth(index).evaluate(inspectQuestion, undefined);
 			if (question.signature !== receipt.signatures[index]) throw new AnswerWorkerError('PAGE_STALE');
@@ -1777,7 +2374,7 @@ export class ChaoxingPage {
 		const action = await frame
 			.locator('form#form1[method="post" i]')
 			.evaluate((el) => (el as HTMLFormElement).action, undefined, { timeout: 1000 });
-		const target = new URL(action);
+		const target = submissionTarget(frame, action);
 		if (receipt.assessment.identity === null || action !== receipt.assessment.formAction)
 			throw new AnswerWorkerError('SUBMIT_NOT_READY');
 		if (
@@ -1785,24 +2382,33 @@ export class ChaoxingPage {
 			!this.sameReceiptDocument(receipt)
 		)
 			throw new AnswerWorkerError('PAGE_STALE');
-		if (target.origin !== new URL(frame.url()).origin || !/\/work\/addStudentWorkNewWeb\/?$/i.test(target.pathname))
-			throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		if (!target) throw new AnswerWorkerError('SUBMIT_NOT_READY');
 		return target;
 	}
 
 	private async prepareSubmission(receipt: SubmissionReceipt, cancelled: () => boolean, deadline: number) {
 		const { frame } = receipt;
 		const button = frame.locator(submitButton);
+		let awaitingControl = false;
 		while (Date.now() < deadline && !cancelled()) {
 			if (!this.sameReceiptDocument(receipt)) throw new AnswerWorkerError('PAGE_STALE');
-			const trigger = await readyControl(button, deadline);
+			const trigger = await readyControl(button, deadline, 'submission');
+			awaitingControl = !trigger;
 			if (trigger) {
 				try {
 					const frames = await this.answerFrames();
 					for (const item of frames) {
 						if (await item.locator(workPopup).count()) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
 					}
-					const target = await this.validateSubmission(receipt, frames);
+					if (
+						receipt.separateAssessments &&
+						(await this.loadingAssessment(frames, await this.questionCounts(frames)))
+					) {
+						await trigger.dispose().catch(() => {});
+						await new Promise((resolve) => setTimeout(resolve, 100));
+						continue;
+					}
+					const target = await this.validateSubmission(receipt, frames, 'prepare');
 					return { frame, frames, trigger, target };
 				} catch (error) {
 					await trigger.dispose().catch(() => {});
@@ -1811,7 +2417,10 @@ export class ChaoxingPage {
 			}
 			await new Promise((resolve) => setTimeout(resolve, 100));
 		}
-		if (!cancelled()) throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		if (!cancelled()) {
+			if (awaitingControl && (await button.count()) === 1) throw new AnswerWorkerError('SUBMIT_CONTROL_BLOCKED');
+			throw new AnswerWorkerError('SUBMIT_NOT_READY');
+		}
 	}
 
 	private async commitSubmission(
@@ -1843,15 +2452,16 @@ export class ChaoxingPage {
 			// 在同一段同步脚本内读取答题文档并点击已核验的弹窗按钮。
 			// 只序列化本模块的固定函数，题面和答案经 Playwright 参数传递。
 			const checks = await receipt.frame.evaluateHandle<
-				[typeof inspectQuestion, typeof submissionConfirmation, typeof readAssessmentFields]
+				[typeof inspectQuestion, typeof submissionConfirmation, typeof readAssessmentFields, typeof readTestStatus]
 			>(
-				`[(${inspectQuestion.toString()}),(${submissionConfirmation.toString()}),(${readAssessmentFields.toString()})]`
+				`[(${inspectQuestion.toString()}),(${submissionConfirmation.toString()}),` +
+					`(${readAssessmentFields.toString()}),(${readTestStatus.toString()})]`
 			);
 			try {
 				if (cancelled()) return 'cancelled' as const;
 				beforeDispatch();
 				const result = await checks.evaluate(
-					([inspect, isConfirmation, readIds], input): AnswerErrorCode | 'cancelled' | 'clicked' => {
+					([inspect, isConfirmation, readIds, status], input): AnswerErrorCode | 'cancelled' | 'clicked' => {
 						if (Date.now() >= input.expiresAt) return 'cancelled';
 						if (location.href !== input.frameUrl) return 'PAGE_STALE';
 						const ids = readIds(input.idNames);
@@ -1876,6 +2486,8 @@ export class ChaoxingPage {
 							Array.from(popup.querySelectorAll(guard)).some(visible)
 						)
 							return 'PLATFORM_MANUAL_REQUIRED';
+						const markers = Array.from(document.querySelectorAll(input.statusSelector)).filter(visible);
+						if (status(markers, input.submitControl).pending !== 1) return 'SUBMIT_NOT_READY';
 						const roots = Array.from(document.querySelectorAll(input.selector)).filter(visible);
 						if (roots.length !== input.signatures.length) return 'PAGE_STALE';
 						for (const [index, root] of roots.entries()) {
@@ -1903,6 +2515,8 @@ export class ChaoxingPage {
 						popupPath,
 						marker,
 						selector: leafQuestions,
+						statusSelector,
+						submitControl,
 						frameUrl: receipt.frameUrl,
 						idNames: assessmentIds,
 						formIds: receipt.assessment.formIds,
@@ -2100,9 +2714,15 @@ export class ChaoxingPage {
 					const popup = item.locator(workPopup);
 					const count = await popup.count();
 					if (!count) continue;
+					if (receipt.sequence && !withinFrame(frame, item) && !withinFrame(item, frame))
+						throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
 					if (count !== 1 || popupFound) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
 					popupFound = true;
-					const candidate = await readyControl(item.locator(confirmControl).filter({ visible: true }), deadline);
+					const candidate = await readyControl(
+						item.locator(confirmControl).filter({ visible: true }),
+						deadline,
+						'submission'
+					);
 					if (candidate && (await candidate.evaluate(submissionConfirmation).catch(() => false))) confirm = candidate;
 					else await candidate?.dispose().catch(() => {});
 				}
@@ -2111,10 +2731,12 @@ export class ChaoxingPage {
 			if (cancelled()) return 'cancelled';
 			if (receipt.epoch !== this.epoch) throw new AnswerWorkerError('SUBMIT_UNKNOWN');
 			if (!confirm) throw new AnswerWorkerError('SUBMIT_CONFIRM_NOT_READY');
-			const currentTarget = await this.validateSubmission(receipt, await this.answerFrames()).catch((error) => {
-				if (error instanceof AnswerWorkerError) throw error;
-				throw new AnswerWorkerError('SUBMIT_NOT_READY');
-			});
+			const currentTarget = await this.validateSubmission(receipt, await this.answerFrames(), 'confirm').catch(
+				(error) => {
+					if (error instanceof AnswerWorkerError) throw error;
+					throw new AnswerWorkerError('SUBMIT_NOT_READY');
+				}
+			);
 			if (target.href !== currentTarget.href) throw new AnswerWorkerError('SUBMIT_NOT_READY');
 			if (cancelled()) return 'cancelled';
 			this.page.on('response', trackResponse);
@@ -2181,11 +2803,17 @@ export class ChaoxingPage {
 	}
 
 	private async recheckCompletedReceipt(receipt: SubmissionReceipt, card: Frame, frames: Frame[]) {
+		if (this.completedScope !== receipt.scope) {
+			this.completedScope = receipt.scope;
+			this.completedJobs.clear();
+		}
+		if (receipt.jobId && receipt.assessment.identity) {
+			const key = JSON.stringify([new URL(receipt.frameUrl).origin, receipt.assessment.identity]);
+			this.completedJobs.set(key, receipt.jobId);
+		}
 		if (frames.includes(receipt.frame) && this.sameReceiptDocument(receipt)) {
-			const completed = await receipt.marker
-				.evaluate((marker) => marker.isConnected && marker.classList.contains('testTit_status_complete'))
-				.catch(() => false);
-			if (completed && this.sameReceiptDocument(receipt) && (await isCompletedTest(receipt.frame))) return;
+			const status = await receipt.marker.evaluate(readTestStatus, submitControl).catch(() => undefined);
+			if (status?.completed && this.sameReceiptDocument(receipt) && (await isCompletedTest(receipt.frame))) return;
 		}
 		await this.refreshReceipt(receipt, frames, card).catch((error) => {
 			if (error instanceof AnswerWorkerError && error.code === 'SUBMIT_UNKNOWN')
@@ -2194,7 +2822,9 @@ export class ChaoxingPage {
 		});
 	}
 
-	private async nextControl() {
+	private async nextControl(course: CoursePosition) {
+		// 章节内先切到相邻卡片。下一节按钮可能直接离开当前章节。
+		if (course.nextTab) return this.page.locator('#prev_tab .prev_ul li.active + li[cardid]:visible');
 		const primary = this.page.locator('#prevNextFocusNext:visible');
 		if (await primary.count()) return primary;
 		// 仅在课程分页区查找，避免误点题内翻页、目录或隐藏的跳转确认按钮。
@@ -2253,7 +2883,7 @@ export class ChaoxingPage {
 			return false;
 		const content = frames.filter((frame) => withinFrame(frame, card));
 		for (const frame of content) {
-			if ((await frame.locator(pendingTest).count()) && (await frame.locator(questionRoots).count())) return true;
+			if ((await testState(frame)).pending && (await frame.locator(questionRoots).count())) return true;
 		}
 		return this.canAdvanceWithoutQuestions(frames, position);
 	}
@@ -2261,7 +2891,8 @@ export class ChaoxingPage {
 	async advance(revision: string, signal?: AbortSignal, expiresAt = Infinity) {
 		const cancelled = () => signal?.aborted || Date.now() >= expiresAt;
 		// 成功回执常早于测验 iframe 刷新、附件清单和下一节按钮。只重试点击前的只读检查。
-		const readyBy = Math.min(expiresAt, Date.now() + 4500);
+		const multiple = this.receipt?.confirmed && this.receipt.scope === this.completedScope && this.completedJobs.size;
+		const readyBy = Math.min(expiresAt, Date.now() + (multiple ? 7500 : 4500));
 		while (!cancelled()) {
 			try {
 				return await this.advanceOnce(revision, cancelled, readyBy);
@@ -2289,15 +2920,10 @@ export class ChaoxingPage {
 		const frames = await this.answerFrames();
 		const blocked = await this.getBlockedReason(frames);
 		if (blocked) throw new AnswerWorkerError(blocked);
-		if (
-			!this.navigation &&
-			!confirmed &&
-			(!this.emptyPage || !(await this.canAdvanceWithoutQuestions(frames, this.course)))
-		) {
-			throw new AnswerWorkerError('PAGE_NOT_READY');
-		}
+		if (!this.navigation && !confirmed && !this.emptyPage) throw new AnswerWorkerError('PAGE_NOT_READY');
 		let previous = this.course;
 		if (!previous) {
+			if (!confirmed && !(await this.canAdvanceWithoutQuestions(frames))) throw new AnswerWorkerError('PAGE_NOT_READY');
 			if (isChaoxingPage(this.page.url()) && /\/mycourse\/studentstudy\/?$/i.test(new URL(this.page.url()).pathname)) {
 				throw new AnswerWorkerError('PAGE_NOT_READY');
 			}
@@ -2311,24 +2937,20 @@ export class ChaoxingPage {
 				throw new AnswerWorkerError('PAGE_STALE');
 			const card = await this.courseFrame(frames, current);
 			if (!card || !(await card.locator('body').count())) throw new AnswerWorkerError('PAGE_NOT_READY');
-			if (confirmed) {
-				const cardFrames = frames.filter((frame) => withinFrame(frame, card));
-				await this.recheckCompletedReceipt(confirmed, card, cardFrames);
-				const pending = await Promise.all(
-					cardFrames.map(
-						async (frame) => !(await isCompletedTest(frame)) && !!(await frame.locator(questionRoots).count())
-					)
-				);
-				if (cancelled()) return 'cancelled' as const;
-				if (epoch !== this.epoch) throw new AnswerWorkerError('PAGE_NOT_READY');
-				if (pending.some(Boolean)) {
-					this.pageRevision = '';
-					return { state: 'advanced' as const, taskScope: hash(confirmed.scope) };
-				}
-				if (!(await this.canAdvanceWithoutQuestions(frames, current))) throw new AnswerWorkerError('PAGE_NOT_READY');
+			const cardFrames = frames.filter((frame) => withinFrame(frame, card));
+			if (confirmed) await this.recheckCompletedReceipt(confirmed, card, cardFrames);
+			// 资料页也可能在首次探测后才挂载测验，此时重新识别原卡，不点击下一卡。
+			const pending = await this.questionCounts(cardFrames);
+			if (await this.loadingAssessment(cardFrames, pending)) throw new AnswerWorkerError('PAGE_NOT_READY');
+			if (cancelled()) return 'cancelled' as const;
+			if (epoch !== this.epoch) throw new AnswerWorkerError('PAGE_NOT_READY');
+			if (pending.some(Boolean)) {
+				this.pageRevision = '';
+				return { state: 'advanced' as const, taskScope: hash(assessmentScope(this.page.url(), current)) };
 			}
+			if (!(await this.canAdvanceWithoutQuestions(frames, current))) throw new AnswerWorkerError('PAGE_NOT_READY');
 			previous = this.course = current;
-			const next = await this.nextControl();
+			const next = await this.nextControl(current);
 			const count = await next.count();
 			if (count > 1) throw new AnswerWorkerError('PAGE_NOT_READY');
 			const disabled =
@@ -2350,10 +2972,21 @@ export class ChaoxingPage {
 			try {
 				if (await ready.evaluate((el) => !!el.closest('[aria-busy="true"]')))
 					throw new AnswerWorkerError('PAGE_NOT_READY');
+				// 文稿阅读器可能晚于卡片加载。在最后一次位置核对前刷新资料页快照。
+				if (current.reading && this.emptyPage && current.nextTab)
+					await this.chapterReading.refreshMaterial(current.reading, card, await this.answerFrames());
 				const beforeClick = await this.coursePosition();
 				if (beforeClick && (beforeClick.id !== current.id || beforeClick.position !== current.position))
 					throw new AnswerWorkerError('PAGE_STALE');
-				if (epoch !== this.epoch || beforeClick?.cardUrl !== current.cardUrl)
+				if (
+					epoch !== this.epoch ||
+					beforeClick?.cardUrl !== current.cardUrl ||
+					beforeClick.nextTab !== current.nextTab ||
+					(current.nextTab && (await ready.getAttribute('cardid')) !== current.nextTab)
+				)
+					throw new AnswerWorkerError('PAGE_NOT_READY');
+				// 等待按钮、滚动期间卡片还可能补载测验。点击前重新核对清单和所有测验状态。
+				if (!(await this.canAdvanceWithoutQuestions(await this.answerFrames(), current)))
 					throw new AnswerWorkerError('PAGE_NOT_READY');
 				const document = await card.locator('html').elementHandle({ timeout: 500 });
 				if (!document) throw new AnswerWorkerError('PAGE_NOT_READY');
@@ -2362,7 +2995,7 @@ export class ChaoxingPage {
 					return 'cancelled' as const;
 				}
 				// 发出点击前即保留导航状态。中途暂停或执行上下文消失时只核对目标，不重发点击。
-				this.navigation = { prompted: false, document };
+				this.navigation = { prompted: false, document, nextTab: current.nextTab };
 				await ready.click({ timeout: 1000 }).catch(() => {
 					throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
 				});
@@ -2386,6 +3019,8 @@ export class ChaoxingPage {
 			if (blocked) throw new AnswerWorkerError(blocked);
 			if (position && position.id !== previous.id) throw new AnswerWorkerError('PAGE_STALE');
 			if (position && position.position !== previous.position) {
+				if (navigation.nextTab && position.position !== JSON.stringify([previous.chapter, navigation.nextTab]))
+					throw new AnswerWorkerError('NAVIGATION_UNCONFIRMED');
 				const loaded = await this.loadedCourse(position, previous, navigation.document).catch(() => false);
 				const stable = loaded && (await this.coursePosition().catch(() => undefined));
 				if (
@@ -2403,6 +3038,7 @@ export class ChaoxingPage {
 			if (cancelled()) return 'cancelled' as const;
 			const proceed = this.page.locator('.jobFinishTip:visible .nextChapter:visible');
 			if (
+				!navigation.nextTab &&
 				!navigation.prompted &&
 				position?.position === previous.position &&
 				position.cardUrl === previous.cardUrl &&
@@ -2493,12 +3129,20 @@ export class ChaoxingPage {
 			await this.confirmAudioSource(question);
 			if (this.capturedEpoch !== this.epoch) throw new AnswerWorkerError('PAGE_STALE');
 		}
+		if (question.sharedPassage) {
+			const valid =
+				typeof question.sharedPassage === 'string'
+					? (await this.readingSources(question.frame, frames, this.course))[question.index] === question.sharedPassage
+					: this.chapterReading.valid((await this.coursePosition())?.reading, question.sharedPassage);
+			if (!valid || this.capturedEpoch !== this.epoch) throw new AnswerWorkerError('PAGE_STALE');
+		}
 		if (signal?.aborted) return 'cancelled' as const;
 		// 同一条命令只消费一次，回读未确认也不自动重试。
 		this.questions.delete(questionId);
 		try {
 			const { result, answerState } = await question.root.evaluate(inspectQuestion, {
 				signature: question.signature,
+				linked: typeof question.sharedPassage === 'object',
 				answer,
 				preserveAnswers,
 				expiresAt

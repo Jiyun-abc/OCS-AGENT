@@ -9,6 +9,7 @@ import {
 import type { AnsweredEnvelope, QuestionSnapshot, RunConfig, StartRunRequest } from '@ocs-desktop/common';
 import {
 	confirmSubmitted,
+	getBrowserRun,
 	getRun,
 	openBrowser,
 	pauseRun,
@@ -94,13 +95,15 @@ function start(
 	receiptToken?: string,
 	questions = [question],
 	confirmedTaskId = 'quiz-1',
-	previousSubmission?: 'pending' | 'confirmed'
+	previousSubmission?: 'pending' | 'confirmed',
+	manualSubmitForMultiple = false
 ) {
 	const request: StartRunRequest = {
 		schemaVersion: ANSWERING_VERSION,
 		browserUid: 'browser-1',
 		pageId: 'page-1',
 		taskId: confirmedTaskId,
+		manualSubmitForMultiple,
 		commandId: randomUUID(),
 		confirmProviderData: true
 	};
@@ -181,6 +184,63 @@ afterEach(async () => {
 });
 
 describe('桌面答题运行', () => {
+	it('WorkBuddy 混合听力页只转写一次，四道独立判断题初答和复核均带原文', async () => {
+		const transcript = '[1-3s] First the history. [4-6s] Now the steps.';
+		mock.readAudio.mockResolvedValue({ data: Uint8Array.of(1) });
+		mock.transcribe.mockResolvedValue(transcript);
+		const items: QuestionSnapshot[] = createQuestions(9).map((item, i) => {
+			if (i === 4) return { ...item, kind: 'matching', matchItems: item.options };
+			const listening = { audioId: 'shared' };
+			if (i < 4) return { ...item, listening };
+			return {
+				...item,
+				listening,
+				kind: 'judgement',
+				options: item.options.map((option, index) => ({
+					...option,
+					truth: index === 0,
+					text: index === 0 ? '对' : '错'
+				}))
+			};
+		});
+		const id = start(
+			{
+				primaryProvider: 'workbuddy',
+				allowSameProviderReview: true,
+				reviewRounds: 1,
+				listeningManualReview: false,
+				listeningSubmitPolicy: 'manual'
+			},
+			'receipt-1',
+			items
+		);
+		mock.answer.mockImplementation(async (_model, item: QuestionSnapshot) => ({
+			result: {
+				...answer,
+				questionId: item.questionId,
+				kind: item.kind,
+				answer:
+					item.kind === 'judgement'
+						? { value: false }
+						: item.kind === 'matching'
+						? { matches: ['a', 'b'] }
+						: answer.answer
+			}
+		}));
+		mock.verify.mockResolvedValue({ verdict: 'agree', reason: '与原文一致' });
+		await vi.waitFor(() => expect(getRun(id).state).toBe('AWAITING_SUBMIT'));
+		expect(mock.readAudio).toHaveBeenCalledTimes(1);
+		expect(mock.transcribe).toHaveBeenCalledTimes(1);
+		for (const provider of [mock.answer, mock.verify]) {
+			expect(provider).toHaveBeenCalledTimes(9);
+			for (const [, item] of provider.mock.calls)
+				expect(item.listening?.transcript).toBe(item.kind === 'matching' ? undefined : transcript);
+		}
+		expect(getRun(id).summary).toMatchObject({ total: 9, applied: 9, failed: 0 });
+		expect(mock.apply.mock.calls.filter(([, command]) => command.answer.value === false)).toHaveLength(4);
+		expect(mock.submit).not.toHaveBeenCalled();
+	});
+
 	it('同组听力转写一次，子题逐一审核回填，使用人工提交', async () => {
 		const audio = { data: Uint8Array.of(1, 2, 3) };
 		const transcript = '[1.0-2.0s] The reading is seventeen degrees.';
@@ -275,17 +335,136 @@ describe('桌面答题运行', () => {
 		expect(mock.submit).not.toHaveBeenCalled();
 	});
 
-	it('自动模式下听力转写失败，其他题仍回填并等待人工提交', async () => {
+	it.each(['LISTENING_TRANSCRIPTION_FAILED', 'LISTENING_TOO_LONG', 'LISTENING_TIMEOUT'] as const)(
+		'自动模式下听力转写失败（%s），其他题仍回填并等待人工提交',
+		async (reason) => {
+			mock.readAudio.mockResolvedValue({ data: Uint8Array.of(1) });
+			mock.transcribe.mockRejectedValue(new AnsweringError(reason));
+			const [first, second] = createQuestions(2);
+			const id = start({ listeningManualReview: false, listeningSubmitPolicy: 'auto' }, 'receipt-1', [
+				{ ...first, listening: { audioId: 'audio' } },
+				second
+			]);
+			await vi.waitFor(() => expect(getRun(id).state).toBe('AWAITING_SUBMIT'));
+			expect(getRun(id).blockedReason).toBe(reason);
+			expect(mock.apply).toHaveBeenCalledTimes(1);
+			expect(mock.submit).not.toHaveBeenCalled();
+		}
+	);
+
+	it.each([false, true])('听力人工补交确认后重新初始化阅读任务，多份测验=%s', async (multiple) => {
 		mock.readAudio.mockResolvedValue({ data: Uint8Array.of(1) });
 		mock.transcribe.mockRejectedValue(new AnsweringError('LISTENING_TRANSCRIPTION_FAILED'));
-		const [first, second] = createQuestions(2);
-		const id = start({ listeningManualReview: false, listeningSubmitPolicy: 'auto' }, 'receipt-1', [
-			{ ...first, listening: { audioId: 'audio' } },
-			second
-		]);
-		await vi.waitFor(() => expect(getRun(id).state).toBe('AWAITING_SUBMIT'));
-		expect(getRun(id).blockedReason).toBe('LISTENING_TRANSCRIPTION_FAILED');
+		const id = start(
+			{
+				primaryProvider: 'workbuddy',
+				listeningSubmitPolicy: 'auto',
+				submitPolicy: 'auto',
+				listeningManualReview: true,
+				manualReview: false
+			},
+			'listening-receipt',
+			[{ ...question, listening: { audioId: 'audio' } }],
+			'quiz-1',
+			undefined,
+			true
+		);
+		await vi.waitFor(() =>
+			expect(getRun(id)).toMatchObject({
+				state: 'AWAITING_SUBMIT',
+				taskId: 'quiz-1',
+				blockedReason: 'LISTENING_TRANSCRIPTION_FAILED',
+				summary: { skipped: 1 }
+			})
+		);
+		mock.verifySubmit.mockResolvedValue('confirmed');
+		mock.submit.mockResolvedValue('confirmed');
+		mock.advance.mockResolvedValueOnce({ state: 'advanced', taskScope: 'reading' }).mockResolvedValueOnce('end');
+		const reading = { ...question, passage: 'Read this paragraph.' };
+		mock.detect.mockResolvedValueOnce({
+			page: {
+				pageRevision: 'reading-page',
+				taskId: 'reading-test',
+				taskScope: 'reading',
+				questions: [reading],
+				multiplePendingAssessments: multiple,
+				receiptToken: multiple ? undefined : 'reading-receipt'
+			},
+			attachments: {}
+		});
+		await confirmSubmitted(id);
+		await vi.waitFor(() =>
+			expect(getRun(id)).toMatchObject({
+				state: 'COMPLETED',
+				pageNumber: 2,
+				taskId: 'reading-test',
+				submitPolicy: multiple ? 'manual' : 'auto',
+				summary: { total: 1, applied: 1, skipped: 0, unsupported: 0, calls: 1 },
+				questionResults: [{ state: 'APPLIED' }]
+			})
+		);
+		expect(getRun(id).blockedReason).toBeUndefined();
+		expect(getRun(id).gate).toBeUndefined();
+		expect(mock.answer.mock.calls[0][1]).toEqual(reading);
+		expect(mock.transcribe).toHaveBeenCalledTimes(1);
 		expect(mock.apply).toHaveBeenCalledTimes(1);
+		expect(mock.submit).toHaveBeenCalledTimes(multiple ? 0 : 1);
+		expect(mock.advance).toHaveBeenCalledTimes(multiple ? 1 : 2);
+	});
+
+	it('手动切离口语题后结束旧等待，不把旧回执用于新测验', async () => {
+		const old = start({ submitPolicy: 'auto' }, 'oral-receipt', [
+			{ ...question, kind: 'unknown', unsupportedReason: 'QUESTION_TYPE_UNSUPPORTED' }
+		]);
+		await vi.waitFor(() => expect(getRun(old).state).toBe('AWAITING_SUBMIT'));
+		expect(mock.answer).not.toHaveBeenCalled();
+		await stopRun(old);
+		mock.detect.mockResolvedValueOnce({
+			page: {
+				pageRevision: 'revision-2',
+				taskId: 'quiz-2',
+				taskScope: 'task-2',
+				questions: [{ ...question, passage: 'Passage' }],
+				multiplePendingAssessments: true
+			},
+			attachments: {}
+		});
+		const id = start({ submitPolicy: 'auto' }, undefined, [], 'quiz-2', undefined, true);
+		await vi.waitFor(() =>
+			expect(getRun(id)).toMatchObject({ state: 'COMPLETED', taskId: 'quiz-2', summary: { applied: 1, skipped: 0 } })
+		);
+		await expect(confirmSubmitted(old)).rejects.toMatchObject({ code: 'COMMAND_INVALID' });
+		expect(mock.verifySubmit).not.toHaveBeenCalled();
+		expect(mock.submit).not.toHaveBeenCalled();
+		expect(mock.advance).not.toHaveBeenCalled();
+	});
+
+	it('连续空页只更新页码和目录，翻页接口异常时停止，不重复跳转或提交', async () => {
+		const id = start({ submitPolicy: 'auto' }, undefined, []);
+		mock.advance
+			.mockResolvedValueOnce({ state: 'advanced', taskScope: 'task-2' })
+			.mockRejectedValueOnce(new Error('offline'));
+		mock.detect.mockResolvedValueOnce({
+			page: {
+				pageRevision: 'revision-2',
+				taskId: 'material-2',
+				taskScope: 'task-2',
+				location: { directory: 'Live Interview', page: '第 1 页' },
+				questions: []
+			},
+			attachments: {}
+		});
+		await vi.waitFor(() =>
+			expect(getRun(id)).toMatchObject({
+				state: 'PARTIALLY_COMPLETED',
+				blockedReason: 'NAVIGATION_UNCONFIRMED',
+				pageNumber: 2,
+				autoSummary: { submitted: 0, end: { directory: 'Live Interview', pageNumber: 2 } },
+				summary: { total: 0, applied: 0, calls: 0 }
+			})
+		);
+		expect(mock.advance.mock.calls.map((call) => call[2])).toEqual(['revision-1', 'revision-2']);
+		expect(mock.answer).not.toHaveBeenCalled();
 		expect(mock.submit).not.toHaveBeenCalled();
 	});
 
@@ -357,9 +536,11 @@ describe('桌面答题运行', () => {
 		mock.advance.mockResolvedValue('end');
 		await vi.waitFor(() => expect(getRun(id).state).toBe('AWAITING_SUBMIT'));
 		expect((await confirmSubmitted(id)).state).toBe('AWAITING_SUBMIT');
+		expect(getRun(id).autoSummary?.submitted).toBe(0);
 		expect(mock.advance).not.toHaveBeenCalled();
 		await confirmSubmitted(id);
 		await vi.waitFor(() => expect(getRun(id).state).toBe('COMPLETED'));
+		expect(getRun(id).autoSummary?.submitted).toBe(1);
 		expect(mock.submit).toHaveBeenCalledTimes(1);
 		expect(mock.advance).toHaveBeenCalledTimes(1);
 	});
@@ -376,6 +557,7 @@ describe('桌面答题运行', () => {
 				state: 'BLOCKED_MANUAL',
 				pageNumber: 1,
 				blockedReason: 'PAGE_NOT_READY',
+				autoSummary: { submitted: 1 },
 				submission: 'confirmed'
 			})
 		);
@@ -395,6 +577,7 @@ describe('桌面答题运行', () => {
 				state: 'COMPLETED',
 				pageNumber: 2,
 				submission: 'confirmed',
+				autoSummary: { submitted: 2, start: { pageNumber: 1 }, end: { pageNumber: 2 } },
 				taskUsage: { calls: 2 }
 			})
 		);
@@ -444,6 +627,7 @@ describe('桌面答题运行', () => {
 		'SUBMIT_INCOMPLETE',
 		'SUBMIT_ANSWER_CHANGED',
 		'SUBMIT_NOT_READY',
+		'SUBMIT_CONTROL_BLOCKED',
 		'SUBMIT_CONFIRM_NOT_READY'
 	] as const)('提交前被拒绝时保留具体原因并允许重新探测：%s', async (reason) => {
 		const id = start({ submitPolicy: 'auto' }, 'receipt-1');
@@ -512,7 +696,7 @@ describe('桌面答题运行', () => {
 		expect(mock.submit).not.toHaveBeenCalled();
 	});
 
-	it('当前卡片同时有多份测验时，在费用产生前提示手动提交', async () => {
+	it('多份测验无法区分且未授权手动提交时，在费用产生前停止', async () => {
 		mock.detect.mockResolvedValueOnce({
 			page: {
 				pageRevision: 'revision-1',
@@ -576,6 +760,31 @@ describe('桌面答题运行', () => {
 		expect(mock.submit).not.toHaveBeenCalled();
 	});
 
+	it('只统计已交表单中本次回填的题，下一页异常时保留摘要，新任务从零开始', async () => {
+		const [applied, preserved, skipped] = createQuestions(3);
+		const id = start({ submitPolicy: 'auto' }, 'receipt-1', [
+			applied,
+			{ ...preserved, existingAnswer: true },
+			{ ...skipped, unsupportedReason: 'QUESTION_UNSUPPORTED' }
+		]);
+		await vi.waitFor(() => expect(getRun(id).state).toBe('AWAITING_SUBMIT'));
+		expect(getRun(id)).toMatchObject({
+			summary: { applied: 1, preserved: 1, skipped: 1 },
+			autoSummary: { submitted: 0 }
+		});
+		mock.verifySubmit.mockResolvedValue('confirmed');
+		mock.advance.mockResolvedValue({ state: 'advanced', taskScope: 'task-2' });
+		mock.detect.mockRejectedValue(new Error('worker stopped'));
+		await confirmSubmitted(id);
+		await vi.waitFor(() => expect(getRun(id).state).toBe('FAILED'));
+		const summary = getRun(id).autoSummary!;
+		expect(summary).toMatchObject({ submitted: 1, start: { pageNumber: 1 }, end: { pageNumber: 1 } });
+		summary.end!.directory = '切换后的目录';
+		expect(getBrowserRun('browser-1')?.autoSummary?.end?.directory).not.toBe('切换后的目录');
+		const next = start({ submitPolicy: 'auto' }, 'receipt-2');
+		expect(getRun(next).autoSummary).toEqual({ submitted: 0 });
+	});
+
 	it.each(['cancelled', 'confirmed', 'unknown'] as const)('停止时保留提交命令的实际结果：%s', async (outcome) => {
 		const id = start({ submitPolicy: 'auto' }, 'receipt-1');
 		mock.submit.mockImplementation(
@@ -594,6 +803,7 @@ describe('桌面答题运行', () => {
 		await vi.waitFor(() => expect(mock.submit).toHaveBeenCalledTimes(1));
 		const stopped = await stopRun(id);
 		expect(stopped.state).toBe('CANCELLED');
+		expect(stopped.autoSummary?.submitted).toBe(outcome === 'confirmed' ? 1 : 0);
 		expect(stopped.submission).toBe(
 			outcome === 'confirmed' ? 'confirmed' : outcome === 'unknown' ? 'pending' : undefined
 		);
@@ -615,6 +825,7 @@ describe('桌面答题运行', () => {
 		mock.advance.mockResolvedValue('end');
 		await vi.waitFor(() => expect(getRun(id).state).toBe('COMPLETED'));
 		expect(getRun(id).submission).toBe('confirmed');
+		expect(getRun(id).autoSummary?.submitted).toBe(0);
 		expect(mock.answer).not.toHaveBeenCalled();
 		expect(mock.apply).not.toHaveBeenCalled();
 		expect(mock.submit).not.toHaveBeenCalled();

@@ -42,6 +42,7 @@ export declare const methods: {
     answeringStartRun: (request: StartRunRequest) => RunSnapshot;
     answeringGetRun: (runId: string) => RunSnapshot;
     answeringGetBrowserRun: (browserUid: string) => RunSnapshot | undefined;
+    answeringGetLastAutoSummary: (browserUid: string) => Promise<RunSnapshot['autoSummary']>;
     answeringDetectCurrentPage: (browserUid: string, pageId: string) => Promise<{
         questions: import("@ocs-desktop/common").QuestionSnapshot[];
         blockedReason?: import("@ocs-desktop/common").AnswerErrorCode | undefined;
