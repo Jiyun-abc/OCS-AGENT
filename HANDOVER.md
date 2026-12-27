@@ -3,7 +3,7 @@
 > 本文档面向后续维护者，覆盖本社区版相对上游 OCS Desktop 3.11.1 的全部改动，以及本次审查、隐私加固和公开发布整理的内容。
 >
 > - 上游基线：`ocsjs/ocs-desktop` 3.11.1，提交 `a112afc7a0a0f8a9a5040e38366e1b548f5392e9`
-> - 社区版版本：`3.11.1-community.8`
+> - 社区版版本：`3.11.1-community.9`
 > - 原交接快照（`6747553`）相对上游：77 个文件（40 新增 / 31 修改 / 6 删除），+13,970 / -827 行。统计包含本交接文档，忽略行尾格式差异。
 > - 社区版使用独立的 Git 历史。安装包、构建缓存和用户运行数据存放在 Git 跟踪范围之外。
 
@@ -102,7 +102,7 @@
 | `packages/app/electron.builder.json`                    | appId/productName/产物名改为社区版；`publish: null` 关闭内置自动更新源。     |
 | `packages/app/package.json`、`package.json`             | 根目录与应用版本同步；Linux desktopName 改为社区版。                |
 | `packages/app/src/tasks/appimage.desktop.ts`            | Linux AppImage 桌面条目、图标、StartupWMClass 改为社区版。                   |
-| `packages/app/src/tasks/updater.ts`                     | 无 `app-update.yml` 的构建跳过自动更新，避免社区包被上游更新覆盖。           |
+| `packages/app/src/tasks/updater.ts`                     | 检查 OCS-AGENT 正式版并校验、安装更新包。           |
 
 ### 3.6 Web 通用修复
 
@@ -209,7 +209,7 @@
   - 独立应用名与 `userData`，避免与上游 OCS Desktop 混用数据。
   - 回环端口改为 `15329`，避开上游 `15319`。
   - 安装包/桌面条目/产物名统一为社区版。
-  - `publish: null`，且无 `app-update.yml` 时跳过自动更新，避免社区包被上游更新覆盖。
+  - `publish: null`，只从社区仓库获取更新。
 
 ### 4.15 文档与隐私说明
 
@@ -364,11 +364,7 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 
 ### 7.7 自动更新
 
-社区版默认关闭自动更新：
-
-- `electron.builder.json` 为 `publish: null`，打包产物不包含 `app-update.yml`。
-- `updater.ts` 检测不到 `app-update.yml` 时直接跳过检查。
-- 新版通过本仓库 Releases 手动下载。
+启动检查默认关闭。帮助菜单提供手动检查，设置中可开启启动检查。只使用 OCS-AGENT 的 GitHub Releases，不读取上游更新源，也不允许降级。
 
 ---
 
@@ -382,7 +378,7 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 6. **提交策略**：默认人工提交；自动提交需要识别到回执并满足跨域/多测验检查条件，否则转人工。
 7. **平台样本测试**：需要本机 Chromium；CI 默认跳过，不会在无浏览器环境执行。
 8. **扩展包**：构建时下载并校验 ScriptCat，随应用提供。Tampermonkey 5.5.1 为专有扩展，包内只有校验清单，用户选择时从 Edge 扩展商店下载。离线构建需预先缓存 ScriptCat 与 Windows 听力组件。
-9. **上游更新**：社区版不自动更新，避免被上游 OCS 包覆盖而丢失 Agent 答题功能。
+9. **上游更新**：社区版仅检查 OCS-AGENT 的正式发行版。上游公告与软件更新彼此独立。
 10. **同一 Windows 账户共用**：CLI 登录态在用户主目录，交接前需按 5.3 清理。
 
 ---
@@ -441,7 +437,7 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 | -------------------------------------------------------------------------- | --------------------------------------------------------- |
 | `.gitignore`                                                               | 增加 `.env.*`、`*.pem`、`*.pfx`、`*.key` 等敏感文件忽略。 |
 | `README.md`                                                                | 社区版介绍、Provider 连接说明、隐私与数据、构建命令。     |
-| `docs/development.md`                                                      | 端口 15329、自动更新关闭、本地服务器说明。                |
+| `docs/development.md`                                                      | 端口 15329、启动检查默认关闭、本地服务器说明。                |
 | `package.json`                                                             | 版本 `3.11.1-community.5`。                               |
 | `packages/app/package.json`                                                | 版本与 Linux desktopName。                                |
 | `packages/app/electron.builder.json`                                       | 社区版 appId/productName/产物名；`publish: null`。        |
@@ -449,7 +445,7 @@ uv pip install --python $python faster-whisper==1.2.1 av==16.1.0
 | `packages/app/src/ipc/methods.ts`                                          | 新增答题 IPC；保存配置时保留答题配置。                    |
 | `packages/app/src/store.ts`                                                | 默认端口使用共享常量。                                    |
 | `packages/app/src/tasks/appimage.desktop.ts`                               | Linux 桌面条目社区化。                                    |
-| `packages/app/src/tasks/updater.ts`                                        | 无 `app-update.yml` 时跳过自动更新。                      |
+| `packages/app/src/tasks/updater.ts`                                        | 从本仓库检查更新。                      |
 | `packages/app/src/worker/entry.ts`                                         | 双 Worker 入口分流。                                      |
 | `packages/common/src/constants.ts`                                         | 社区版端口 15329。                                        |
 | `packages/common/src/types.ts`                                             | AppStore 答题配置、答题事件、类型导出。                   |

@@ -8,7 +8,6 @@ import type { AnswerConnection, RunConfig } from './answering';
 import type { Cookie, LaunchOptions } from 'playwright-core';
 import type { AutomationScript } from './scripts/script';
 import type { Config } from './scripts/interface';
-import type { UpdateInformationResource } from './api';
 
 /** 生成产物（remote-methods.generated.ts）所需的类型转发 */
 export type { ValidBrowser } from './interface';
@@ -49,14 +48,11 @@ export interface AppStore {
 		port: number;
 		authToken: string;
 	};
-	/** 更新设置（测试/调试用途，正式用户留空即为线上默认） */
+	/** 社区版更新与网络设置 */
 	updater: {
-		/** 自定义更新源目录（latest.yml 所在 URL），留空使用构建时 publish.url 默认源 */
-		feedUrl: string;
+		autoCheck: boolean;
 		/** 自定义软件信息接口 URL（更新日志来源），留空使用默认 ocs-app-infos.json */
 		infosUrl: string;
-		/** 允许降级/同版本覆盖安装（重复测试用，对应 electron-updater allowDowngrade） */
-		allowDowngrade: boolean;
 		/** 强制指定内置浏览器下载源（'' 默认按优先级降级；npmmirror/official/ocs-cdn 用于测试下载链路） */
 		chromeSource: string;
 		/** 手动 HTTP 代理（如 http://127.0.0.1:7890），优先级高于系统代理自动检测；留空走自动检测 */
@@ -301,10 +297,7 @@ export interface IpcEventMap {
 	'builtin-chrome-install-progress': [progress: BuiltinChromeInstallProgress];
 	/** 系统深浅色变化（nativeTheme updated，用于「自动」模式跟随系统） */
 	'system-theme-change': [dark: boolean];
-	/** 更新包下载进度（electron-updater download-progress，参数对齐 download 格式） */
-	'update-download': [bytesPerSecond: number, totalLength: number, transferred: number];
-	/** 检测到新版本（含更新日志 markdown） */
-	'detect-new-app-version': [info: UpdateInformationResource];
+	'update-download': [percent: number, totalLength: number, transferred: number];
 	/** 在软件内定位显示指定浏览器（本地服务 HTTP 接口触发） */
 	'show-browser-in-app': [uid: string];
 	/** 系统关联/拖入打开文件（未找到文件参数时为 undefined） */

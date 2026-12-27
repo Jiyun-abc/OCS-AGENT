@@ -1,10 +1,5 @@
 import type { IpcEventMap, OcsEventSubscriber } from '@ocs-desktop/common/web';
 import { store } from '../store';
-import { notify } from './notify';
-import { Modal, Progress } from '@arco-design/web-vue';
-import { h } from 'vue';
-import { marked } from 'marked';
-import { bridge } from './bridge';
 
 /**
  * 类型化事件监听（主进程 → 渲染进程）。
@@ -42,71 +37,8 @@ export function ensureUpdaterChangelogStyle() {
 }
 
 export function activeIpcRenderListener() {
-	/** 如果正在更新的话，获取更新进度 */
-	onRendererEvent('update-download', (rate, totalLength, chunkLength) => {
-		const percent = totalLength > 0 ? chunkLength / totalLength : 0;
-		notify(
-			'OCS更新程序',
-			`更新中: ${(chunkLength / 1024 / 1024).toFixed(2)}MB/${(totalLength / 1024 / 1024).toFixed(2)}MB`,
-			'updater',
-			{
-				type: 'info',
-				duration: 0,
-				close: false,
-				// 进度文本下方展示进度条
-				content: () =>
-					h('div', [
-						h('div', `更新中: ${(chunkLength / 1024 / 1024).toFixed(2)}MB/${(totalLength / 1024 / 1024).toFixed(2)}MB`),
-						h(Progress, {
-							percent,
-							size: 'small',
-							showText: false,
-							style: 'margin-top: 6px;'
-						})
-					])
-			}
-		);
-	});
-
 	// 显示浏览器
 	onRendererEvent('show-browser-in-app', (uid) => {
 		store.render.browser.currentBrowserUid = uid;
-	});
-
-	// 检测到新版本
-	onRendererEvent('detect-new-app-version', (new_version) => {
-		console.log('detect-new-app-version', new_version);
-		if (!new_version) {
-			return;
-		}
-		ensureUpdaterChangelogStyle();
-
-		Modal.confirm({
-			title: '🎉检测到版本更新：' + new_version.tag,
-			titleAlign: 'center',
-			okText: '确认更新',
-			cancelText: '下次一定',
-			maskClosable: false,
-			width: 500,
-			async onOk() {
-				// 实现无参（electron-updater 自管理版本信息），历史契约的参数早已被实现忽略
-				await bridge.methods.updateApp();
-			},
-			content: () =>
-				h('div', [
-					h('div', {
-						class: 'update-changelog-content',
-						innerHTML: marked.parse(new_version.markdown || '暂无更新日志'),
-						// markdown 中的链接（commit/compare 链接）统一用系统浏览器打开
-						onClick: (event: MouseEvent) => {
-							const anchor = (event.target as HTMLElement).closest('a');
-							if (anchor) {
-								event.preventDefault();
-								bridge.shell.openExternal(anchor.href);
-							}
-						}
-					})
-				])
-		});
 	});
 }

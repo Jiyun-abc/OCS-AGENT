@@ -251,7 +251,7 @@ const _store: AppStore & { render: WebStore } = defaultsDeep(
 		// 补齐主进程 window 配置中可能缺失的字段（旧版本用户未触发版本迁移时），后台运行默认关闭
 		window: { hideToTrayOnClose: false },
 		// 补齐更新/调试配置（旧版本用户的磁盘 store 无此字段）
-		updater: { feedUrl: '', infosUrl: '', allowDowngrade: false, chromeSource: '', proxyUrl: '' },
+		updater: { autoCheck: false, infosUrl: '', chromeSource: '', proxyUrl: '' },
 		// 补齐脚本资源覆盖配置
 		scriptResources: { index: '' }
 	}
@@ -267,7 +267,7 @@ export async function initStore() {
 	const loaded: AppStore & { render: WebStore } = defaultsDeep(disk, {
 		render: DEFAULT_RENDER,
 		window: { hideToTrayOnClose: false },
-		updater: { feedUrl: '', infosUrl: '', allowDowngrade: false, chromeSource: '', proxyUrl: '' },
+		updater: { autoCheck: false, infosUrl: '', chromeSource: '', proxyUrl: '' },
 		scriptResources: { index: '' }
 	});
 

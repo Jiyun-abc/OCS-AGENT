@@ -5,7 +5,7 @@ import { Message, Modal } from '@arco-design/web-vue';
 import { bridge } from './bridge';
 import { notify } from './notify';
 import MarkdownText from '../components/MarkdownText.vue';
-import { OCSApi, OCS_API, OCS_UPDATER, DEFAULT_SERVER_PORT, Infos } from '@ocs-desktop/common/web';
+import { OCSApi, OCS_API, ORIGINAL_CHANGELOG_URL, DEFAULT_SERVER_PORT, Infos } from '@ocs-desktop/common/web';
 import { onRendererEvent } from './ipc';
 import axios from 'axios';
 
@@ -206,14 +206,10 @@ export function detectWeakNetwork(): Promise<boolean> {
 	return _weakNetInflight;
 }
 
-/**
- * 拉取更新日志 markdown（与 electron-updater 同源：更新源目录下的 CHANGELOG.md），
- * 支持开发者设置的自定义更新源覆盖（store.updater.feedUrl），与主进程 effectiveFeedUrl 行为一致
- */
+/** 仅用于帮助菜单下的原项目日志。 */
 export async function fetchChangelogMarkdown(): Promise<string> {
-	const base = (store.updater?.feedUrl || OCS_UPDATER.feedUrl).replace(/\/?$/, '/');
 	// ?t= 防 CDN 缓存；15s 超时避免弱网挂起
-	const { data } = await axios.get(base + OCS_UPDATER.changelogFileName + '?t=' + Date.now(), {
+	const { data } = await axios.get(ORIGINAL_CHANGELOG_URL + '?t=' + Date.now(), {
 		timeout: 15 * 1000
 	});
 	// 剥离文件首行的「# Changelog」标题（弹窗已有标题，重复展示冗余）

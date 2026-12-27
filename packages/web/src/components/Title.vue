@@ -3,7 +3,7 @@
 		<span
 			class="logo"
 			style="cursor: pointer; -webkit-app-region: no-drag"
-			@click="shell.openExternal(OCS_WEBSITE)"
+			@click="shell.openExternal(AGENT_PROJECT_URL)"
 		>
 			<img
 				width="18"
@@ -109,29 +109,50 @@
 						</a-doption>
 						<a-doption
 							uninject-context
-							@click="allNotify"
-						>
-							<a-space size="mini"><NotepadTextIcon />查看通知</a-space>
-						</a-doption>
-
-						<a-doption
-							uninject-context
-							@click="showVersionLogs"
-						>
-							<a-space size="mini"><NotepadTextIcon />更新日志</a-space>
-						</a-doption>
-						<a-doption
-							uninject-context
 							@click="showAgentChangelog"
 						>
 							<a-space size="mini"><NotepadTextIcon />Agent 答题更新日志</a-space>
 						</a-doption>
-
-						<TitleLink :url="OCS_WEBSITE + '/'">
-							<template #title>
-								<a-space size="mini"><HouseIcon />软件官网</a-space>
-							</template>
-						</TitleLink>
+						<a-doption
+							uninject-context
+							@click="$emit('checkUpdate')"
+						>
+							<a-space size="mini"><RefreshCwIcon />检查更新</a-space>
+						</a-doption>
+						<li class="upstream">
+							<button
+								type="button"
+								:aria-expanded="expanded"
+								@click.stop="expanded = !expanded"
+							>
+								<BellIcon :size="16" />原项目通知
+								<ChevronDownIcon
+									:size="16"
+									style="margin-left: auto"
+									:style="{ transform: expanded ? 'rotate(180deg)' : '' }"
+								/>
+							</button>
+							<ul
+								v-if="expanded"
+								class="arco-dropdown-list upstream-list"
+							>
+								<a-doption
+									uninject-context
+									@click="allNotify"
+									><a-space size="mini"><NotepadTextIcon />查看通知</a-space></a-doption
+								>
+								<TitleLink :url="OCS_WEBSITE + '/'"
+									><template #title
+										><a-space size="mini"><HouseIcon />软件官网</a-space></template
+									></TitleLink
+								>
+								<a-doption
+									uninject-context
+									@click="showVersionLogs"
+									><a-space size="mini"><NotepadTextIcon />原项目更新日志</a-space></a-doption
+								>
+							</ul>
+						</li>
 					</ul>
 				</div>
 			</template>
@@ -146,10 +167,10 @@
 </template>
 
 <script setup lang="ts">
-import { h, ref } from 'vue';
+import { h, ref, watch } from 'vue';
 import { fetchRemoteNotify, date, about, fetchChangelogMarkdown } from '../utils';
 import { ensureUpdaterChangelogStyle } from '../utils/ipc';
-import { marked } from 'marked';
+
 import MarkdownIt from 'markdown-it';
 import agentChangelog from '../../../../CHANGELOG.community.md?raw';
 import { bridge } from '../utils/bridge';
@@ -157,7 +178,7 @@ import TitleLink from './TitleLink.vue';
 import { Message, Modal, InputPassword } from '@arco-design/web-vue';
 import { store, devSession, uiSession } from '../store/index';
 import { restartAppGuarded } from '../utils/restart';
-import { OCS_WEBSITE, OCS_DOWNLOAD_PAGE } from '@ocs-desktop/common/web';
+import { OCS_WEBSITE, AGENT_PROJECT_URL } from '@ocs-desktop/common/web';
 
 import { currentBrowser, currentFolder, currentEntities, currentSearchedEntities } from '../fs/index';
 import { Folder, root } from '../fs/folder';
@@ -172,14 +193,21 @@ import {
 	CodeIcon,
 	BookIcon,
 	NotepadTextIcon,
-	HouseIcon
+	HouseIcon,
+	BellIcon,
+	ChevronDownIcon
 } from 'lucide-vue-next';
 
+defineEmits<{ (event: 'checkUpdate'): void }>();
+const expanded = ref(false);
 const shell = bridge.shell;
 
 /** 标题栏菜单弹窗显隐（点击选项后关闭） */
 const toolsMenuVisible = ref(false);
 const helpMenuVisible = ref(false);
+watch(helpMenuVisible, (visible) => {
+	if (!visible) expanded.value = false;
+});
 
 // 重启（dev 感知：pnpm dev 下提示手动重启终端，见 utils/restart.ts）
 function relaunch() {
@@ -429,19 +457,18 @@ function showAgentChangelog() {
 }
 
 async function showVersionLogs() {
-	// 与 electron-updater 同源：直接拉取更新源目录的 CHANGELOG.md（markdown 全文展示）
 	let changelog = '';
 	try {
 		changelog = await fetchChangelogMarkdown();
 	} catch (err) {
-		Message.error('更新日志获取失败：' + err);
+		Message.error('原项目更新日志获取失败：' + err);
 		return;
 	}
 
 	ensureUpdaterChangelogStyle();
 
 	Modal.open({
-		title: () => '🎉更新日志',
+		title: () => '原项目更新日志',
 		titleAlign: 'center',
 		okText: '确定',
 		hideCancel: true,
@@ -449,26 +476,16 @@ async function showVersionLogs() {
 		width: 600,
 		content: () =>
 			h('div', [
-				h('div', [
-					'可前往官网下载最新版本：',
-					h(
-						'a',
-						{
-							href: OCS_DOWNLOAD_PAGE,
-							target: '_blank'
-						},
-						OCS_DOWNLOAD_PAGE
-					)
-				]),
+				h('div', '此处展示 OCS Desktop 原项目的变更。'),
 				h('div', {
 					class: 'update-changelog-content',
-					innerHTML: marked.parse(changelog || '暂无更新日志'),
+					innerHTML: new MarkdownIt({ html: false }).render(changelog || '暂无更新日志'),
 					// markdown 中的链接（commit/compare 链接）统一用系统浏览器打开
 					onClick: (event: MouseEvent) => {
 						const anchor = (event.target as HTMLElement).closest('a');
 						if (anchor) {
 							event.preventDefault();
-							shell.openExternal(anchor.href);
+							if (/^https?:$/.test(anchor.protocol)) shell.openExternal(anchor.href);
 						}
 					}
 				})
@@ -478,6 +495,32 @@ async function showVersionLogs() {
 </script>
 
 <style scoped lang="less">
+.upstream {
+	border-top: 1px solid var(--color-border-2);
+	margin-top: 4px;
+	padding-top: 4px;
+	button {
+		display: flex;
+		align-items: center;
+		width: 100%;
+		height: 36px;
+		padding: 0 12px;
+		background: transparent;
+		gap: 4px;
+		border: 0;
+		cursor: pointer;
+		font: inherit;
+		color: var(--color-text-1);
+		&:hover,
+		&:focus-visible {
+			background: var(--color-fill-2);
+		}
+	}
+	.upstream-list {
+		padding: 0 0 0 16px;
+		max-height: none;
+	}
+}
 .title {
 	-webkit-app-region: drag;
 	width: 100%;

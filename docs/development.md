@@ -27,7 +27,7 @@
 | 状态管理   | Vue reactive（无 Vuex/Pinia）                          |
 | 本地存储   | electron-store 8（StoreData 封装）                     |
 | 加密       | 信封加密：自管理 AES-256-GCM 主密钥 + safeStorage 包裹  |
-| 自动更新   | 社区版默认关闭，由社区渠道分发新版                     |
+| 自动更新   | OCS-AGENT Releases，启动检查默认关闭                     |
 | 包管理     | pnpm 10 workspace（catalog 统一依赖版本）               |
 | 语言       | TypeScript（严格模式）                                 |
 | 代码规范   | ESLint(standard) + Prettier + Husky + CommitLint      |
@@ -85,7 +85,7 @@ packages/app/
     │   ├── init.status.ts       # 初始化状态共享（ocs-init:* 推送）
     │   ├── startup.server.ts    # Express 本地服务器（仅回环地址，默认端口 15329）
     │   ├── server.auth.ts       # 内存态 token（不落盘）
-    │   ├── updater.ts           # electron-updater 自更新
+    │   ├── updater.ts           # GitHub 发行版检查与安装
     │   └── ...（init.store/auto.launch/global.listener/error.handler 等）
     ├── extensions/
     │   ├── bundled.ts       # 内置扩展释放/完整性自检/远程兜底下载
@@ -222,7 +222,7 @@ packages/common/src/
 模块层防护（EPIPE/单实例锁/no-sandbox）→ initCrypto → initStore
 →（并行）ensureExtensionsIntegrity + startupServer
 → app.whenReady → createWindow → initChrome（可能 relaunch，返回 true 中止启动）
-→ 挂 quit/close 事件 → did-finish-load 后 updater()（仅打包）
+→ 挂 quit/close 事件 → 渲染层按设置检查更新（仅打包）
 → storeReady 后 remoteRegister + globalListenerRegister → 托盘同步 → loadURL/loadFile → show
 ```
 
@@ -260,7 +260,7 @@ Express 仅监听回环地址 `127.0.0.1`。端口由 `server.port` 配置，社
 
 ## 11. 自动更新
 
-社区版构建配置为 `publish: null`，包内没有 `app-update.yml` 时跳过更新检查。通过社区渠道下载新版。
+社区版不依赖 `app-update.yml`。主进程从 Jiyun-abc/OCS-AGENT 的 Releases/latest 获取正式版，按社区版本号比较并校验附件地址、大小和 SHA-256。手动检查和启动检查共用 UpdateDialog，开关 `updater.autoCheck` 默认关闭。Windows x64 安装版启动 NSIS，便携版解压到同级新目录再重启。
 
 ## 12. 开发命令
 

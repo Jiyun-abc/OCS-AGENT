@@ -43,7 +43,5 @@ async function cleanUnpackedTmp() {
 
 // 精简版构建：安装包不再内置浏览器压缩包，首次启动时由 init.chrome.ts 从远程下载源拉取
 //
-// 自动更新已迁移至 electron-updater：构建后 dist/ 会产出 latest.yml / *.exe / *.blockmap，
-// 发布时将三者上传至 electron.builder.json 中 publish.url 对应目录（https://cdn.ocsjs.com/app/electron-updater/）。
-// 旧版客户端（zip 热更新机制）由 upgrader-stub 引导包负责升级，见 scripts/build-upgrader-stub.js。
+// 社区版从 GitHub Releases 获取版本与校验信息。
 exports.default = series(cleanUnpackedTmp, buildApp);

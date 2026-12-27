@@ -13,7 +13,6 @@ import { globalListenerRegister } from './src/tasks/global.listener';
 import { isLinuxSandboxUnavailable, task } from './src/utils';
 import { handleError } from './src/tasks/error.handler';
 import { startCloseWatchdog } from './src/close.watchdog';
-import { updater } from './src/tasks/updater';
 import { startupServer } from './src/tasks/startup.server';
 import { initChrome } from './src/tasks/init.chrome';
 import { ensureExtensionsIntegrity } from './src/extensions/bundled';
@@ -138,15 +137,6 @@ function bootstrap() {
 				// 白屏兜底页「关闭软件」按钮：渲染层致命错误时窗口 close 流程无人响应，直连强制退出
 				ipcMain.on('ocs-quit-app', () => {
 					quitApp(0);
-				});
-
-				window.webContents.once('did-finish-load', () => {
-					setTimeout(() => {
-						// 因为需要对渲染进程发送信息，所以要在显示完成后开始监听
-						if (app.isPackaged) {
-							task('软件更新', () => updater());
-						}
-					}, 1000);
 				});
 
 				// remoteRegister 依赖 store.paths（HTTP 磁盘缓存根目录），须等 initStore 完成；

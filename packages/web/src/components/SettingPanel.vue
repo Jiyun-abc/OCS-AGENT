@@ -10,6 +10,14 @@
 				<a-switch v-model="store.window.autoLaunch" />
 			</Description>
 
+			<Description label="自动检查更新">
+				<a-space
+					><span style="font-size: 12px; color: var(--color-text-3)">启动时检查 OCS-AGENT，下载前询问</span>
+					<a-switch
+						v-model="store.updater.autoCheck"
+						aria-label="自动检查更新"
+				/></a-space>
+			</Description>
 			<Description label="后台运行">
 				<a-tooltip
 					content="启用后，关闭窗口将自动隐藏到系统托盘后台运行；未启用时，若有浏览器运行，将询问关闭并退出或移动至托盘。左键单击托盘图标可重新打开，右键选择「退出」完全关闭。"

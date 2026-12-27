@@ -1,4 +1,6 @@
 import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
+import { HttpsProxyAgent } from 'https-proxy-agent';
+import { AGENT_PROJECT_URL, AGENT_REPOSITORY } from '@ocs-desktop/common';
 import { Logger } from '../../logger';
 import { resolveProxy } from './proxy';
 
@@ -26,9 +28,20 @@ function isProxyChainError(e: any): boolean {
  */
 export async function get(url: string, config: AxiosRequestConfig = {}): Promise<AxiosResponse> {
 	const proxy = await resolveProxy(url);
-	const requestConfig: AxiosRequestConfig = proxy
-		? { ...config, proxy: { host: proxy.host, port: proxy.port, protocol: 'http' } }
-		: config;
+	// 版本信息及安装包经 HTTP 代理时使用 CONNECT，保留到 GitHub 的 HTTPS 连接和证书校验。
+	const isRelease =
+		url.startsWith(AGENT_PROJECT_URL + '/releases/download/') ||
+		url === 'https://api.github.com/repos/' + AGENT_REPOSITORY + '/releases/latest';
+	let requestConfig = config;
+	if (isRelease) {
+		requestConfig = {
+			...config,
+			proxy: false,
+			httpsAgent: proxy ? new HttpsProxyAgent('http://' + proxy.host + ':' + proxy.port, { timeout: 15000 }) : undefined
+		};
+	} else if (proxy) {
+		requestConfig = { ...config, proxy: { host: proxy.host, port: proxy.port, protocol: 'http' } };
+	}
 	try {
 		return await axios.get(url, requestConfig);
 	} catch (e: any) {

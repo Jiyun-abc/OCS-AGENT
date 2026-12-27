@@ -1,7 +1,7 @@
 {
 	"name": "@ocs-desktop/app",
-	"version": "3.11.1-community.8",
-	"description": "OCS AGENT · 超星章节练习助手，支持跨页阅读、听力转写、智能体答题与复核、多份测验逐份提交",
+	"version": "3.11.1-community.9",
+	"description": "OCS AGENT · 超星章节练习助手，支持跨页阅读、听力转写、智能体答题与复核、多份测验逐份提交及 GitHub 版本检查",
 	"main": "./out/main/index.js",
 	"desktopName": "ocs-desktop-community.desktop",
 	"scripts": {
@@ -45,6 +45,7 @@
 		"express": "^4.18.1",
 		"extract-zip": "^2.0.1",
 		"glob": "^11.0.2",
+		"https-proxy-agent": "7.0.6",
 		"keytar": "^7.9.0",
 		"lodash": "^4.17.21",
 		"node-forge": "1.0.0",

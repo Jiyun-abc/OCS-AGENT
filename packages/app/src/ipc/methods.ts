@@ -24,7 +24,7 @@ import {
 } from '../utils/http-cache';
 import { siteOfUrl } from '@ocs-desktop/common';
 import { readdir, stat } from 'fs/promises';
-import { updateApp, updater } from '../tasks/updater';
+import { checkUpdate, downloadUpdate, cancelUpdate, installUpdate } from '../tasks/updater';
 import { AutomationScripts } from '../scripts';
 import { SystemScripts } from '../scripts/system';
 import { getBrowserMajorVersion, getExtensionPaths } from '../utils/browser';
@@ -167,9 +167,13 @@ export const methods = {
 	getPlatform: () => process.platform,
 	/** 读取系统当前是否为深色主题（nativeTheme.themeSource 默认 system，跟随 OS） */
 	getSystemDark: () => nativeTheme.shouldUseDarkColors,
-	updateApp: () => updateApp(),
-	/** 手动检查更新（设置页「更新设置」卡片使用），返回当前/最新版本与是否有更新 */
-	checkUpdate: (config?: AppStore['updater']) => updater(config),
+	checkUpdate: () => checkUpdate(),
+	downloadUpdate: (version: string) =>
+		downloadUpdate(version, (percent, total, received) =>
+			sendToRenderer(getCurrentWebContents(), 'update-download', percent, total, received)
+		),
+	cancelUpdate: () => cancelUpdate(),
+	installUpdate: (version: string) => installUpdate(version),
 	/** 隐藏主窗口到系统托盘（后台运行） */
 	hideToTray: () => hideToTray(),
 	/** 程序化退出（置位 isQuitting 后 app.exit，绕过「隐藏到托盘」） */

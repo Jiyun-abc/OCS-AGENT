@@ -1,12 +1,4 @@
-/**
- * OCS 线上服务常量（app / web 经 vite alias 源码编译共享）。
- *
- * 以下独立体系无法 import 本文件，修改常量时需手动同步（各处均有注释互指）：
- * - packages/app/electron.builder.json  → publish.url      对应 OCS_UPDATER.feedUrl
- * - upgrader-stub/main.js               → UPDATER_BASE_URL 对应 OCS_UPDATER.feedUrl
- * - .github/workflows/build.yml         → COS_UPDATER_DIR  对应 OCS_UPDATER.feedUrl 的 COS 路径
- */
-
+/** 原项目的官网、通知、日志与社区版的软件更新相互独立。 */
 /** 官网 */
 export const OCS_WEBSITE = 'https://docs.ocsjs.com';
 /** 官网软件下载页 */
@@ -21,11 +13,9 @@ export const OCS_API = {
 	guide: `${OCS_CDN}/articles/app/guide-v2.md`
 };
 
-/** electron-updater 更新源（latest.yml / 安装包 / blockmap / CHANGELOG.md 所在目录） */
-export const OCS_UPDATER = {
-	feedUrl: `${OCS_CDN}/app/electron-updater/`,
-	changelogFileName: 'CHANGELOG.md'
-};
+export const ORIGINAL_CHANGELOG_URL = `${OCS_CDN}/app/electron-updater/CHANGELOG.md`;
+export const AGENT_REPOSITORY = 'Jiyun-abc/OCS-AGENT';
+export const AGENT_PROJECT_URL = `https://github.com/${AGENT_REPOSITORY}`;
 
 /** OCS 脚本相关静态资源 */
 export const OCS_SCRIPT_RESOURCES = {

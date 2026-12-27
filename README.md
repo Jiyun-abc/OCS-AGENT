@@ -12,12 +12,13 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 [OCS AGENT 更新日志](CHANGELOG.community.md) · [OCS Desktop 原版更新日志](CHANGELOG.md)
 
-## [v3.11.1-community.8](https://github.com/Jiyun-abc/OCS-AGENT/releases/tag/v3.11.1-community.8) · 2026-12-21
+## [v3.11.1-community.9](https://github.com/Jiyun-abc/OCS-AGENT/releases/tag/v3.11.1-community.9) · 2026-12-27
 
-- **跨页阅读**可按编号、篇名和摘录查找同一大标题下的前文。动态文稿可先在原文页点「仅识别」，再在同一标签中打开练习。
-- **多份测验**可从资料页开始，逐份确认提交后再切换任务标签。面板显示本次回填且已确认提交的题数和起止目录。
-- **题型与听力**新增排序题、阅读简答小题和章节翻译题支持。听力判断题可共用首题录音，单段最多 20 分钟、24 MiB。
-- 修复「待批阅」误判、听力回放框阻碍翻页和长页面提交按钮定位问题。详见[发行说明](RELEASE_NOTES.md)。
+- 打开 **帮助 → 检查更新**，从本仓库获取最新正式版。新版支持查看发行说明、取消下载和校验更新包。
+- 打开 **设置 → 通用设置 → 自动检查更新** 可启用启动检查。开关默认关闭，下载和安装前都会征求确认。
+- **帮助 → 原项目通知** 可展开查看原项目的通知、官网和更新日志。社区版的 **Agent 答题更新日志** 仍在帮助菜单第一层。
+
+[本版发行说明](RELEASE_NOTES.md) · [未签名版本安装指南](docs/unsigned-install.md)
 
 ## 功能
 
@@ -42,7 +43,7 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 ## 安装 Windows 版
 
-升级前请退出旧版。安装版可直接安装新版，便携版请解压到新目录。沿用原应用数据目录，无需手动迁移。此前已开启自动提交的用户，请先检查[审核与提交](#审核与提交)中的全局和听力设置。
+**从 community.8 或更早的正式版升级，请先手动下载本版。** 保存工作并退出旧版后，安装版可直接运行新版安装包，便携版请完整解压到新目录。沿用原数据目录，无需手动迁移。
 
 1. 在 [GitHub Releases](https://github.com/Jiyun-abc/OCS-AGENT/releases/latest) 下载文件名以 `-win-x64.exe` 结尾的安装包，双击安装。Windows 10/11 x64 可使用此版本。首次打开 OCS AGENT 时请保持联网，软件会自动下载并校验所需的 Chrome for Testing。
 2. 安装包自带 Electron、ScriptCat 扩展、听力转写用的 Python 及 `small.en` 模型。安装程序会检查原生运行库，必要时从 Microsoft 获取 Visual C++ 运行库，Windows 可能要求确认安装。用户无需另装 Node.js、pnpm、Python 或 uv。
@@ -51,6 +52,14 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 `-win-x64.zip` 是便携版，解压整个目录后打开程序。若电脑缺少 Visual C++ x64 运行库，请使用 exe 安装版。
 
 当前 Windows 版未签名，详见[未签名版本安装指南](docs/unsigned-install.md)。下载后请先[核对 SHA-256](#下载与代码签名)。如遇 Windows SmartScreen 提示，请核对文件来源和系统提示，遵守设备的安全策略。
+
+## 检查和安装更新
+
+从 community.9 开始，**帮助 → 检查更新** 只读取 OCS-AGENT 的 GitHub 正式发行版。开启 **设置 → 通用设置 → 基本设置 → 自动检查更新** 后，每次启动检查一次。旧的自定义更新源和降级选项不再生效。
+
+1. 在更新窗口查看变更和文件大小，选择 **下载更新**。若连接失败，请检查网络或代理后重试。
+2. 下载后和安装前，程序都会检查文件大小及 SHA-256。校验通过后，保存工作并结束正在运行的任务。
+3. 安装版选择 **退出并安装**。便携版选择 **解压并重启**，新版会在同级新目录启动，旧目录保留。此操作需要 Windows 自带的 `tar.exe`、上级目录写入权限和足够空间。
 
 ## 连接智能体
 
@@ -66,7 +75,7 @@ OCS AGENT 是面向超星章节练习的桌面助手，基于 [OCS Desktop 3.11.
 
 在 Windows 上，Codex 和 TRAE 的 **一键连接** 会在需要登录时打开 PowerShell。也可以复制终端登录命令手动执行。一键连接会发一道内置测试题，并在答案通过校验后保存当前智能体和模型。测试可能消耗账号用量。正式答题需单独同意发送题面数据。OpenAI 和 DeepSeek 的 API Key 分别使用系统凭证存储支持的加密机制保护。WorkBuddy 和 TRAE 使用同一登录账号下独立于日常工作环境的 CLI 配置目录。
 
-OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧名称以兼容已有数据）和本地回环端口 `15329`。发布包通过本仓库的 Releases 页面分发；默认不启用自动更新，请按需下载新版。完整操作和构建说明见 [Agent 答题](docs/answering-v2.1.md)。项目保留上游与第三方许可，见 [LICENSE](LICENSE) 及 [第三方声明](packages/app/LICENSES)。
+OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧名称以兼容已有数据）和本地回环端口 `15329`。完整操作和构建说明见 [Agent 答题](docs/answering-v2.1.md)。项目保留上游与第三方许可，见 [LICENSE](LICENSE) 及 [第三方声明](packages/app/LICENSES)。
 
 ## 审核与提交
 
@@ -94,13 +103,13 @@ OCS AGENT 使用独立的应用数据目录 `OCS Desktop Community`（沿用旧�
 [最新发行版](https://github.com/Jiyun-abc/OCS-AGENT/releases/latest) 提供 Windows x64 安装包、便携包、完整源码包和 `SHA256SUMS.txt`。当前 Windows 安装包**未签名**。在下载目录运行以下命令，将输出与校验文件中同名文件的 SHA-256 对照。
 
 ```powershell
-Get-FileHash .\ocs-desktop-community-3.11.1-community.8-win-x64.exe -Algorithm SHA256
+Get-FileHash .\ocs-desktop-community-3.11.1-community.9-win-x64.exe -Algorithm SHA256
 ```
 
 还可使用 GitHub CLI 验证 GitHub Actions 构建来源。
 
 ```powershell
-gh attestation verify .\ocs-desktop-community-3.11.1-community.8-win-x64.exe --repo Jiyun-abc/OCS-AGENT
+gh attestation verify .\ocs-desktop-community-3.11.1-community.9-win-x64.exe --repo Jiyun-abc/OCS-AGENT
 ```
 
 完整签名策略见 [Code Signing Policy](docs/code-signing-policy.md)。

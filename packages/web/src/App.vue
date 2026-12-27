@@ -2,7 +2,14 @@
 	<a-config-provider :locale="zhCN">
 		<div class="w-100 h-100">
 			<!-- 全局顶部栏 -->
-			<Title id="title" />
+			<Title
+				id="title"
+				@check-update="updates?.check()"
+			/>
+			<UpdateDialog
+				ref="updates"
+				:install="applyUpdate"
+			/>
 
 			<div class="main-container w-100">
 				<!-- 内容区域 -->
@@ -143,6 +150,7 @@ import { currentBrowser } from './fs';
 import { Modal } from '@arco-design/web-vue';
 import zhCN from '@arco-design/web-vue/es/locale/lang/zh-cn';
 import debounce from 'lodash/debounce';
+import UpdateDialog from './components/UpdateDialog.vue';
 import Title from './components/Title.vue';
 import StatusBar from './components/StatusBar.vue';
 import ResourceMonitor from './components/ResourceMonitor.vue';
@@ -150,6 +158,24 @@ import BrowserPanel from './components/browsers/BrowserPanel.vue';
 import BrowserPanelOperators from './components/BrowserPanelOperators.vue';
 import Setup from './components/Setup.vue';
 import AgentAnsweringGuide from './components/AgentAnsweringGuide.vue';
+
+const updates = ref<InstanceType<typeof UpdateDialog>>();
+let isExiting = false;
+
+async function applyUpdate(version: string) {
+	if (isExiting) return;
+	isExiting = true;
+	try {
+		if (!(await closeAllBrowser())) return;
+		store.render.browser.root = JSON.parse(JSON.stringify(root()));
+		await bridge.methods.saveStore(JSON.stringify(store), isEncryptionEnabled());
+		await bridge.methods.installUpdate(version);
+		await bridge.methods.destroyTray();
+		await bridge.methods.quitApp(0);
+	} finally {
+		isExiting = false;
+	}
+}
 
 function openWelcomeAgentGuide() {
 	store.render.state.welcome = false;
@@ -219,11 +245,12 @@ onMounted(async () => {
 	/** 获取远程语言 */
 	fetchRemoteLangs().catch(console.error);
 
-	// 首次进入（欢迎弹窗展示期间）不显示通知。
-	if (!store.render.state.welcome) {
-		/** 获取最新远程通知 */
-		fetchRemoteNotify(false).catch(console.error);
+	// 自动检查发现新版本时优先显示更新提示，原项目公告仍可从帮助菜单查看。
+	async function startupNotices() {
+		if (store.updater.autoCheck === true && (await updates.value?.check(true))) return;
+		if (!store.render.state.welcome) await fetchRemoteNotify(false);
 	}
+	startupNotices().catch(console.error);
 
 	/** 检测浏览器缓存大小，超过阈值则提示 */
 	bridge.methods.statisticFolderSize(store.paths.userDataDirsFolder).then((totalSize) => {
@@ -286,7 +313,7 @@ onMounted(async () => {
 	}
 
 	// 监听范围必须覆盖全部可配置段：updater/server/window/paths 的修改同样需要持久化，
-	// 否则主进程 electron-store 一直是旧值（例如开发者设置里改更新源后主进程读不到）
+	// 否则主进程 electron-store 一直是旧值（例如自动检查开关无法在重启后恢复）
 	watch(
 		[
 			() => store.render,
@@ -299,9 +326,6 @@ onMounted(async () => {
 		debounce(performSave, 100),
 		{ deep: true }
 	);
-
-	/** 全局唯一关闭处理 */
-	let isExiting = false;
 
 	/** 完整退出流程：关闭浏览器 + 保存数据 + 退出应用。返回 false 表示用户取消了关闭 */
 	async function performFullExit(skipBrowserConfirm = false) {

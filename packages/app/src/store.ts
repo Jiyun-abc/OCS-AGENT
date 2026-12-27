@@ -43,14 +43,11 @@ export const OriginalAppStore: AppStore = {
 		/** @deprecated 安全加固后令牌改内存态持有（见 tasks/server.auth.ts），此字段恒为空，仅为兼容旧配置保留 */
 		authToken: ''
 	},
-	/** 更新设置（测试/调试用途，正式用户留空即为线上默认） */
+	/** 社区版更新与网络设置 */
 	updater: {
-		/** 自定义更新源目录（latest.yml 所在 URL），留空使用构建时 publish.url 默认源 */
-		feedUrl: '',
+		autoCheck: false,
 		/** 自定义软件信息接口 URL（更新日志来源），留空使用默认 ocs-app-infos.json */
 		infosUrl: '',
-		/** 允许降级/同版本覆盖安装（重复测试用） */
-		allowDowngrade: false,
 		/** 强制指定内置浏览器下载源（'' 默认按优先级降级） */
 		chromeSource: '',
 		/** 手动 HTTP 代理（留空走系统代理自动检测） */

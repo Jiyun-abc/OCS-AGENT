@@ -1,6 +1,6 @@
 # 隐私政策
 
-最后更新：2026-12-21
+最后更新：2026-12-27
 
 OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 OCS、OpenAI、DeepSeek、腾讯、TRAE、超星均无隶属关系。
 
@@ -8,6 +8,10 @@ OCS AGENT（原 OCS Desktop Community）是社区维护的非官方分支，与 
 
 - 不向作者或任何统计服务器上传你的超星账号、密码、Cookie、API Key 或答题内容。
 - 不包含遥测、使用统计、崩溃上报或广告 SDK。
+
+## 软件更新
+
+手动检查或启用启动检查时，应用会请求 GitHub 上 Jiyun-abc/OCS-AGENT 的最新正式发行信息。检查不需要登录，不发送题面或账号信息。确认下载后，更新包暂存在应用数据目录的 `updates` 下。
 
 ## 保存在本机的数据
 

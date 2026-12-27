@@ -92,19 +92,19 @@ export declare const methods: {
     getPlatform: () => NodeJS.Platform;
     /** 读取系统当前是否为深色主题（nativeTheme.themeSource 默认 system，跟随 OS） */
     getSystemDark: () => boolean;
-    updateApp: () => Promise<void>;
-    /** 手动检查更新（设置页「更新设置」卡片使用），返回当前/最新版本与是否有更新 */
-    checkUpdate: (config?: AppStore['updater']) => Promise<{
+    checkUpdate: () => Promise<{
         current: string;
         latest: string;
         hasUpdate: boolean;
-        message: string;
-    } | {
-        current: string;
-        latest: string;
-        hasUpdate: boolean;
-        message?: undefined;
-    } | undefined>;
+        url: string;
+        notes: string;
+        kind: string;
+        size: number;
+        issue: string;
+    }>;
+    downloadUpdate: (version: string) => Promise<boolean>;
+    cancelUpdate: () => void;
+    installUpdate: (version: string) => Promise<void>;
     /** 隐藏主窗口到系统托盘（后台运行） */
     hideToTray: () => void;
     /** 程序化退出（置位 isQuitting 后 app.exit，绕过「隐藏到托盘」） */
